@@ -62,6 +62,129 @@ function formatTime(date) {
 
 
 // -----------------------------
+// LOCAL SIGNAL RESULT TRACKER
+// -----------------------------
+
+const HISTORY_KEY = "personalBotSignalHistoryV1";
+
+function loadTradeStore() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(HISTORY_KEY) || "{}");
+    return {
+      trades: Array.isArray(parsed.trades) ? parsed.trades : [],
+      seen: Array.isArray(parsed.seen) ? parsed.seen : []
+    };
+  } catch (_) {
+    return { trades: [], seen: [] };
+  }
+}
+
+function saveTradeStore(store) {
+  try {
+    store.trades = store.trades.slice(-500);
+    store.seen = store.seen.slice(-700);
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(store));
+  } catch (_) {
+    $("performanceNote").textContent = "ব্রাউজারে History সংরক্ষণ করা যায়নি। Browser storage পরীক্ষা করুন।";
+  }
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[char]);
+}
+
+function renderPerformance() {
+  const store = loadTradeStore();
+  const trades = store.trades;
+  const wins = trades.filter(x => x.result === "WIN").length;
+  const losses = trades.filter(x => x.result === "LOSS").length;
+  const draws = trades.filter(x => x.result === "DRAW").length;
+  const pending = trades.filter(x => x.result === "PENDING").length;
+  const decided = wins + losses;
+  const total = trades.length;
+
+  $("totalSignals").textContent = total;
+  $("winSignals").textContent = wins;
+  $("lossSignals").textContent = losses;
+  $("drawSignals").textContent = draws;
+  $("pendingSignals").textContent = pending;
+  $("winRate").textContent = decided ? (wins / decided * 100).toFixed(1) + "%" : "--";
+
+  const recent = [...trades].reverse().slice(0, 8);
+  $("signalHistory").innerHTML = recent.length ? recent.map(trade => {
+    const when = trade.entryTime ? new Date(trade.entryTime).toLocaleString() : new Date(trade.createdAt).toLocaleString();
+    const entry = trade.entryPrice == null ? "Entry অপেক্ষমাণ" : "Entry " + escapeHtml(trade.entryPrice);
+    return `<div class="history-row"><div class="history-main"><strong>${escapeHtml(trade.pair)} · ${escapeHtml(trade.side)}</strong><span>${escapeHtml(when)} · ${entry}</span></div><span class="history-result ${escapeHtml(trade.result)}">${escapeHtml(trade.result)}</span></div>`;
+  }).join("") : '<div class="history-empty">এখনো কোনো সিগন্যালের ফলাফল নেই।</div>';
+
+  const byStrategy = new Map();
+  for (const trade of trades) {
+    if (!["WIN", "LOSS", "DRAW"].includes(trade.result)) continue;
+    for (const name of new Set(trade.strategies || [])) {
+      if (!byStrategy.has(name)) byStrategy.set(name, { win: 0, loss: 0, draw: 0 });
+      const row = byStrategy.get(name);
+      if (trade.result === "WIN") row.win++;
+      else if (trade.result === "LOSS") row.loss++;
+      else row.draw++;
+    }
+  }
+  const strategyRows = [...byStrategy.entries()].sort((a,b) => (b[1].win+b[1].loss+b[1].draw) - (a[1].win+a[1].loss+a[1].draw)).slice(0, 10);
+  $("strategyHistory").innerHTML = strategyRows.length ? strategyRows.map(([name, row]) => {
+    const count = row.win + row.loss + row.draw;
+    const rate = row.win + row.loss ? (row.win / (row.win + row.loss) * 100).toFixed(0) + "%" : "--";
+    return `<div class="history-row"><div class="history-main"><strong>${escapeHtml(name)}</strong><span>WIN ${row.win} · LOSS ${row.loss} · DRAW ${row.draw}</span></div><span class="history-result">${rate}<small> / ${count}</small></span></div>`;
+  }).join("") : '<div class="history-empty">Strategy ফলাফল জমা হলে এখানে দেখা যাবে।</div>';
+}
+
+function updateTradeResults(result) {
+  if (!result || result.dataStatus !== "VALID" || !Array.isArray(result.recentCandles)) return;
+  const store = loadTradeStore();
+
+  // Resolve any pending trade only when its exact entry candle is available.
+  for (const trade of store.trades) {
+    if (trade.result !== "PENDING" || trade.pair !== result.pair) continue;
+    const candle = result.recentCandles.find(c => Number(c.time) === Number(trade.entryTime));
+    if (!candle) continue;
+    trade.entryPrice = Number(candle.open);
+    trade.exitPrice = Number(candle.close);
+    if (candle.close === candle.open) trade.result = "DRAW";
+    else if (trade.side === "BUY") trade.result = candle.close > candle.open ? "WIN" : "LOSS";
+    else trade.result = candle.close < candle.open ? "WIN" : "LOSS";
+    trade.completedAt = new Date().toISOString();
+  }
+
+  // One result record per market, direction and evaluated signal candle.
+  if (result.signal === "BUY" || result.signal === "SELL") {
+    const signalCandleTime = Number(result.signalCandleTime || result.lastClosedCandle?.time || 0);
+    const key = `${result.pair}|${result.signal}|${signalCandleTime}`;
+    if (signalCandleTime && !store.seen.includes(key)) {
+      const analysisMs = Date.parse(result.analysisTime || new Date().toISOString());
+      const entryTime = Math.floor(analysisMs / 60000) * 60000 + 60000;
+      store.seen.push(key);
+      store.trades.push({
+        id: key,
+        pair: result.pair,
+        side: result.signal,
+        result: "PENDING",
+        signalCandleTime,
+        entryTime,
+        createdAt: new Date().toISOString(),
+        entryPrice: null,
+        exitPrice: null,
+        technicalScore: result.technicalScore,
+        strategies: result.matchedStrategies || []
+      });
+    }
+  }
+
+  saveTradeStore(store);
+  renderPerformance();
+}
+
+
+// -----------------------------
 // API REQUEST
 // -----------------------------
 
@@ -219,6 +342,7 @@ async function analyzeChosenMarket() {
     currentAnalysis = result;
     errorCount = 0;
     weakCount = 0;
+    updateTradeResults(result);
     showAnalysis(result);
 
     setStatus("Selected market locked", "green");
@@ -259,6 +383,7 @@ async function recheckSelectedMarket() {
 
     currentAnalysis = result;
     errorCount = 0;
+    updateTradeResults(result);
     showAnalysis(result);
 
     if (result.signal === "BUY" || result.signal === "SELL") {
@@ -480,4 +605,5 @@ window.addEventListener("beforeunload", () => {
 // INITIAL CONNECTION
 // -----------------------------
 
+renderPerformance();
 checkHealth();
