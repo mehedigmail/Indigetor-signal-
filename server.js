@@ -21,15 +21,12 @@ const PAIRS = [
   "EUR/GBP"
 ];
 
-const MIN_PAYOUT = 70;
 const INTERVAL = "1min";
 const OUTPUT_SIZE = 250;
 const CACHE_TTL = 45000;
 const REQUEST_GAP = Number(process.env.REQUEST_GAP_MS || 8000);
 
-const PAYOUTS = Object.fromEntries(PAIRS.map(p => [p, null]));
 
-let excludedPair = null;
 let lastScan = null;
 let scanInProgress = false;
 let lastRequestAt = 0;
@@ -41,12 +38,6 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-function getPayout(pair) {
-  const value = PAYOUTS[pair];
-  return value === null || value === undefined
-    ? null
-    : Number(value);
-}
 
 
 // -----------------------------
@@ -348,147 +339,196 @@ function buildFiveMinuteCandles(candles) {
 // MARKET ANALYSIS
 // -----------------------------
 
+function resampleCandles(candles, minutes) {
+  const span = minutes * 60000;
+  const groups = new Map();
+  for (const c of candles) {
+    const bucket = Math.floor(c.time / span) * span;
+    if (!groups.has(bucket)) groups.set(bucket, []);
+    groups.get(bucket).push(c);
+  }
+  const out = [];
+  for (const [time, group] of groups) {
+    group.sort((a,b) => a.time-b.time);
+    if (group.length !== minutes) continue;
+    let complete = true;
+    for (let i=1;i<group.length;i++) if (group[i].time-group[i-1].time !== 60000) complete=false;
+    if (!complete) continue;
+    out.push({time,open:group[0].open,high:Math.max(...group.map(x=>x.high)),low:Math.min(...group.map(x=>x.low)),close:group[group.length-1].close});
+  }
+  return out;
+}
+
 function analyzeCandles(pair, candles) {
   const closes = candles.map(c => c.close);
   const last = candles[candles.length - 1];
-
+  const prev = candles[candles.length - 2];
   const ema9 = calculateEMA(closes, 9);
   const ema21 = calculateEMA(closes, 21);
+  const ema50 = calculateEMA(closes, 50);
   const rsi = calculateRSI(candles);
   const macd = calculateMACD(closes);
   const atr = calculateATR(candles);
   const adx = calculateADX(candles);
-
-  const fiveCandles = buildFiveMinuteCandles(candles);
-  const fiveCloses = fiveCandles.map(c => c.close);
-
-  const fiveEMA9 = calculateEMA(fiveCloses, 9);
-  const fiveEMA21 = calculateEMA(fiveCloses, 21);
-
-  if (
-    ema9 === null || ema21 === null ||
-    rsi === null || !macd ||
-    atr === null || adx === null
-  ) {
-    throw new Error("ইন্ডিকেটর হিসাব করার মতো ডাটা নেই।");
+  const fiveCandles = resampleCandles(candles, 5);
+  const tenCandles = resampleCandles(candles, 10);
+  const fiveCloses = fiveCandles.map(c=>c.close);
+  const tenCloses = tenCandles.map(c=>c.close);
+  const fiveEMA9 = calculateEMA(fiveCloses,9), fiveEMA21 = calculateEMA(fiveCloses,21);
+  const tenEMA9 = calculateEMA(tenCloses,9), tenEMA21 = calculateEMA(tenCloses,21);
+  if ([ema9,ema21,rsi,atr,adx].some(x=>x===null) || !macd || fiveCandles.length<25 || tenCandles.length<21) {
+    throw new Error("১/৫/১০ মিনিটের বিশ্লেষণের জন্য পর্যাপ্ত সম্পূর্ণ ক্যান্ডেল নেই।");
   }
 
-  const higherTrendBuy =
-    fiveEMA9 !== null && fiveEMA21 !== null && fiveEMA9 > fiveEMA21;
+  const recent = candles.slice(-30);
+  const support = Math.min(...recent.map(c=>c.low));
+  const resistance = Math.max(...recent.map(c=>c.high));
+  const range = Math.max(last.high-last.low, atr*0.05);
+  const body = Math.abs(last.close-last.open);
+  const upperWick = last.high-Math.max(last.open,last.close);
+  const lowerWick = Math.min(last.open,last.close)-last.low;
+  const bullish = last.close>last.open, bearish = last.close<last.open;
+  const near = (a,b,tol=atr*0.25)=>Math.abs(a-b)<=tol;
+  const f5 = fiveCandles[fiveCandles.length-1], p5=fiveCandles[fiveCandles.length-2];
+  const f10=tenCandles[tenCandles.length-1], p10=tenCandles[tenCandles.length-2];
+  const trend5 = fiveEMA9>fiveEMA21 ? "UP" : fiveEMA9<fiveEMA21 ? "DOWN" : "SIDEWAYS";
+  const trend10 = tenEMA9>tenEMA21 ? "UP" : tenEMA9<tenEMA21 ? "DOWN" : "SIDEWAYS";
+  const priorHigh=Math.max(...candles.slice(-21,-1).map(c=>c.high));
+  const priorLow=Math.min(...candles.slice(-21,-1).map(c=>c.low));
+  const prevHigh=Math.max(...candles.slice(-11,-1).map(c=>c.high));
+  const prevLow=Math.min(...candles.slice(-11,-1).map(c=>c.low));
+  const closes20=closes.slice(-20);
+  const mean=closes20.reduce((a,b)=>a+b,0)/closes20.length;
+  const sd=Math.sqrt(closes20.reduce((a,b)=>a+(b-mean)**2,0)/closes20.length);
+  const upperBand=mean+2*sd, lowerBand=mean-2*sd;
+  const avgVolatility=recent.reduce((a,c)=>a+(c.high-c.low),0)/recent.length;
+  const typical=c=> (c.high+c.low+c.close)/3;
+  const vwapProxy=candles.slice(-20).reduce((a,c)=>a+typical(c),0)/20; // Twelve Data plan may not provide volume.
+  const lowest=Math.min(...candles.slice(-50).map(c=>c.low));
+  const highest=Math.max(...candles.slice(-50).map(c=>c.high));
+  const fib382=highest-(highest-lowest)*0.382, fib618=highest-(highest-lowest)*0.618;
+  const stochWindow=candles.slice(-14);
+  const stochLow=Math.min(...stochWindow.map(c=>c.low)), stochHigh=Math.max(...stochWindow.map(c=>c.high));
+  const stochastic=stochHigh===stochLow?50:100*(last.close-stochLow)/(stochHigh-stochLow);
+  const tp=candles.slice(-20).map(typical);
+  const tpMean=tp.reduce((a,b)=>a+b,0)/tp.length;
+  const meanDev=tp.reduce((a,b)=>a+Math.abs(b-tpMean),0)/tp.length || 1e-12;
+  const cci=(typical(last)-tpMean)/(0.015*meanDev);
+  const roundStep = pair.includes("JPY") ? 0.5 : 0.005;
+  const roundLevel=Math.round(last.close/roundStep)*roundStep;
+  const nearRound=near(last.close,roundLevel,atr*0.12);
+  const prev2=candles.slice(-3,-1);
+  const bullishEngulf=prev.close<prev.open && bullish && last.open<=prev.close && last.close>=prev.open;
+  const bearishEngulf=prev.close>prev.open && bearish && last.open>=prev.close && last.close<=prev.open;
+  const doji=body/range<0.12;
+  const bullishPin=lowerWick>body*2.2 && upperWick<body*0.8 && bullish;
+  const bearishPin=upperWick>body*2.2 && lowerWick<body*0.8 && bearish;
+  const higherHigh=last.high>prev.high && prev.high>candles[candles.length-3].high;
+  const lowerLow=last.low<prev.low && prev.low<candles[candles.length-3].low;
+  const recentBody=candles.slice(-5);
+  const demand=Math.min(...recentBody.map(c=>c.low));
+  const supply=Math.max(...recentBody.map(c=>c.high));
+  const mid=(highest+lowest)/2;
+  const buy=[], sell=[];
+  const add=(name,side,weight=2,tf="1M",why="")=> (side==="BUY"?buy:sell).push({name,weight,timeframe:tf,reason:why});
+  const supportBounce=near(last.low,support,atr*0.35)&&bullish&&last.close>last.low+range*0.55;
+  const resistanceBounce=near(last.high,resistance,atr*0.35)&&bearish&&last.close<last.high-range*0.55;
+  if(supportBounce)add("Support & Resistance Bounce","BUY",3,"1M");
+  if(resistanceBounce)add("Support & Resistance Bounce","SELL",3,"1M");
+  if(last.close>priorHigh && prev.close<=priorHigh && bullish)add("Breakout & Retest","BUY",2.5,"1M");
+  if(last.close<priorLow && prev.close>=priorLow && bearish)add("Breakout & Retest","SELL",2.5,"1M");
+  if(ema9>ema21&&last.low<=ema9+atr*.15&&bullish)add("Trend Following Pullback","BUY",2.5,"1M/5M");
+  if(ema9<ema21&&last.high>=ema9-atr*.15&&bearish)add("Trend Following Pullback","SELL",2.5,"1M/5M");
+  if(bullishPin||bullishEngulf)add("Candlestick Rejection & Wick Reading","BUY",3,"1M");
+  if(bearishPin||bearishEngulf)add("Candlestick Rejection & Wick Reading","SELL",3,"1M");
+  if(last.close<lowerBand&&rsi<35&&bullish)add("Bollinger Bands + RSI Reversal","BUY",3,"1M");
+  if(last.close>upperBand&&rsi>65&&bearish)add("Bollinger Bands + RSI Reversal","SELL",3,"1M");
+  if(ema9>ema21&&prev.close<=ema21&&last.close>ema9)add("EMA Crossover Strategy","BUY",2.5,"1M");
+  if(ema9<ema21&&prev.close>=ema21&&last.close<ema9)add("EMA Crossover Strategy","SELL",2.5,"1M");
+  if(nearRound&&bullish&&lowerWick>body)add("Round Number / Psychological Level","BUY",2.5,"1M");
+  if(nearRound&&bearish&&upperWick>body)add("Round Number / Psychological Level","SELL",2.5,"1M");
+  if(ema9>ema21&&ema21>ema50&&last.close>ema9&&adx>=16)add("Moving Average Trend Alignment","BUY",2,"1M/5M");
+  if(ema9<ema21&&ema21<ema50&&last.close<ema9&&adx>=16)add("Moving Average Trend Alignment","SELL",2,"1M/5M");
+  if(last.close>vwapProxy&&prev.close<=vwapProxy&&bullish)add("VWAP Strategy","BUY",2,"1M");
+  if(last.close<vwapProxy&&prev.close>=vwapProxy&&bearish)add("VWAP Strategy","SELL",2,"1M");
+  if(near(last.close,fib618,atr*.18)&&bullish&&ema9>ema21)add("Fibonacci Retracement","BUY",2.5,"1M/5M");
+  if(near(last.close,fib382,atr*.18)&&bearish&&ema9<ema21)add("Fibonacci Retracement","SELL",2.5,"1M/5M");
+  if(near(last.low,demand,atr*.2)&&bullish)add("Demand Zone Reaction","BUY",2.5,"1M/5M");
+  if(near(last.high,supply,atr*.2)&&bearish)add("Supply Zone Reaction","SELL",2.5,"1M/5M");
+  if(last.low<prevLow&&last.close>prevLow&&bullish)add("Liquidity Sweep / Stop Hunt","BUY",3,"1M");
+  if(last.high>prevHigh&&last.close<prevHigh&&bearish)add("Liquidity Sweep / Stop Hunt","SELL",3,"1M");
+  if(last.close>priorHigh&&prev.close<=priorHigh)add("Support / Resistance Flip","BUY",2,"1M");
+  if(last.close<priorLow&&prev.close>=priorLow)add("Support / Resistance Flip","SELL",2,"1M");
+  if(bullishEngulf&&rsi>45&&rsi<70)add("Engulfing Pattern","BUY",2.5,"1M");
+  if(bearishEngulf&&rsi<55&&rsi>30)add("Engulfing Pattern","SELL",2.5,"1M");
+  if(higherHigh&&ema9>ema21&&adx>18)add("Market Structure Trend","BUY",2,"1M/5M");
+  if(lowerLow&&ema9<ema21&&adx>18)add("Market Structure Trend","SELL",2,"1M/5M");
+  if(stochastic<18&&bullish)add("Stochastic Oscillator","BUY",2,"1M");
+  if(stochastic>82&&bearish)add("Stochastic Oscillator","SELL",2,"1M");
+  if(cci<-100&&bullish)add("CCI Reversal","BUY",2,"1M");
+  if(cci>100&&bearish)add("CCI Reversal","SELL",2,"1M");
+  if(adx>=22&&ema9>ema21&&macd.histogram>0)add("ADX + Directional Trend Strength","BUY",2.5,"1M/5M");
+  if(adx>=22&&ema9<ema21&&macd.histogram<0)add("ADX + Directional Trend Strength","SELL",2.5,"1M/5M");
+  if(range>atr*1.5&&bullish&&last.close>=last.high-range*.2)add("ATR Volatility Breakout","BUY",2.5,"1M");
+  if(range>atr*1.5&&bearish&&last.close<=last.low+range*.2)add("ATR Volatility Breakout","SELL",2.5,"1M");
+  if(fiveEMA9>fiveEMA21&&f5.close>f5.open&&p5.close<=p5.open)add("5M Trend Confirmation","BUY",2.5,"5M");
+  if(fiveEMA9<fiveEMA21&&f5.close<f5.open&&p5.close>=p5.open)add("5M Trend Confirmation","SELL",2.5,"5M");
+  if(tenEMA9>tenEMA21&&f10.close>f10.open)add("10M Higher-Timeframe Bias","BUY",3,"10M");
+  if(tenEMA9<tenEMA21&&f10.close<f10.open)add("10M Higher-Timeframe Bias","SELL",3,"10M");
+  if(near(last.close,mid,atr*.12)&&bullish&&ema9>ema21)add("Mid-Range Trend Continuation","BUY",1.5,"1M");
+  if(near(last.close,mid,atr*.12)&&bearish&&ema9<ema21)add("Mid-Range Trend Continuation","SELL",1.5,"1M");
+  if(last.close>upperBand&&adx>20&&ema9>ema21)add("Bollinger Band Trend Expansion","BUY",2,"1M");
+  if(last.close<lowerBand&&adx>20&&ema9<ema21)add("Bollinger Band Trend Expansion","SELL",2,"1M");
+  if(near(last.low,fib382,atr*.18)&&bullish&&trend5==="UP")add("Fibonacci Trend Pullback","BUY",2,"1M/5M");
+  if(near(last.high,fib618,atr*.18)&&bearish&&trend5==="DOWN")add("Fibonacci Trend Pullback","SELL",2,"1M/5M");
+  if(near(last.low,roundLevel,atr*.1)&&bullish&&trend5==="UP")add("Round Number / Psychological Level","BUY",2,"1M/5M");
+  if(near(last.high,roundLevel,atr*.1)&&bearish&&trend5==="DOWN")add("Round Number / Psychological Level","SELL",2,"1M/5M");
+  if(ema9>ema21&&ema21>ema50&&last.low<=ema21+atr*.12&&bullish)add("SMA / Moving Average Bounce","BUY",2,"1M/5M");
+  if(ema9<ema21&&ema21<ema50&&last.high>=ema21-atr*.12&&bearish)add("SMA / Moving Average Bounce","SELL",2,"1M/5M");
+  if(macd.histogram>0&&prev.close<=ema9&&last.close>ema9&&bullish)add("MACD Momentum Crossover","BUY",2.5,"1M");
+  if(macd.histogram<0&&prev.close>=ema9&&last.close<ema9&&bearish)add("MACD Momentum Crossover","SELL",2.5,"1M");
+  const obBase=candles.slice(-6,-2);
+  const bullishOB=obBase.some(c=>c.close<c.open)&&last.close>Math.max(...obBase.map(c=>c.high))&&near(last.low,Math.min(...obBase.map(c=>c.low)),atr*.3);
+  const bearishOB=obBase.some(c=>c.close>c.open)&&last.close<Math.min(...obBase.map(c=>c.low))&&near(last.high,Math.max(...obBase.map(c=>c.high)),atr*.3);
+  if(bullishOB)add("Order Block Reaction","BUY",2.5,"1M/5M");
+  if(bearishOB)add("Order Block Reaction","SELL",2.5,"1M/5M");
+  const gapUp=candles.length>3&&candles[candles.length-1].low>candles[candles.length-3].high;
+  const gapDown=candles.length>3&&candles[candles.length-1].high<candles[candles.length-3].low;
+  if(gapUp&&last.close>last.open&&trend5==="UP")add("Fair Value Gap Continuation","BUY",2,"1M/5M");
+  if(gapDown&&last.close<last.open&&trend5==="DOWN")add("Fair Value Gap Continuation","SELL",2,"1M/5M");
+  const topTouches=candles.slice(-20).filter(c=>near(c.high,priorHigh,atr*.12)).length;
+  const bottomTouches=candles.slice(-20).filter(c=>near(c.low,priorLow,atr*.12)).length;
+  if(topTouches>=2&&last.close>priorHigh&&bullish)add("Chart Pattern Recognition","BUY",2.5,"1M/5M");
+  if(bottomTouches>=2&&last.close<priorLow&&bearish)add("Chart Pattern Recognition","SELL",2.5,"1M/5M");
 
-  const higherTrendSell =
-    fiveEMA9 !== null && fiveEMA21 !== null && fiveEMA9 < fiveEMA21;
-
-  const support = Math.min(...candles.slice(-30).map(c => c.low));
-  const resistance = Math.max(...candles.slice(-30).map(c => c.high));
-
-  const emaBuy = ema9 > ema21;
-  const emaSell = ema9 < ema21;
-
-  const macdBuy = macd.histogram > 0;
-  const macdSell = macd.histogram < 0;
-
-  const candleBuy = last.close > last.open;
-  const candleSell = last.close < last.open;
-
-  const buyHasRoom = resistance - last.close > atr * 0.5;
-  const sellHasRoom = last.close - support > atr * 0.5;
-
-  let buyScore = 0;
-  let sellScore = 0;
-
-  if (emaBuy) buyScore += 2;
-  if (emaSell) sellScore += 2;
-
-  if (macdBuy) buyScore += 2;
-  if (macdSell) sellScore += 2;
-
-  if (rsi >= 50 && rsi <= 68) buyScore += 1;
-  if (rsi >= 32 && rsi <= 50) sellScore += 1;
-
-  if (candleBuy) buyScore += 1;
-  if (candleSell) sellScore += 1;
-
-  if (higherTrendBuy) buyScore += 1;
-  if (higherTrendSell) sellScore += 1;
-
-  if (adx >= 14) {
-    buyScore += 1;
-    sellScore += 1;
-  }
-
-  if (buyHasRoom) buyScore += 1;
-  if (sellHasRoom) sellScore += 1;
-
-  let signal = "WAIT";
-  let reason = "এখনো যথেষ্ট শক্তিশালী সেটআপ নেই।";
-
-  // আগের তুলনায় কিছুটা নমনীয় BUY শর্ত
-  if (
-    adx >= 14 &&
-    buyScore >= 6 &&
-    buyScore - sellScore >= 2 &&
-    emaBuy &&
-    macdBuy &&
-    rsi >= 50 &&
-    rsi <= 68 &&
-    candleBuy &&
-    buyHasRoom &&
-    (!higherTrendSell)
-  ) {
-    signal = "BUY";
-    reason =
-      "EMA ও MACD ঊর্ধ্বমুখী, RSI অনুকূলে এবং ক্যান্ডেল BUY-এর পক্ষে।";
-  }
-
-  // আগের তুলনায় কিছুটা নমনীয় SELL শর্ত
-  else if (
-    adx >= 14 &&
-    sellScore >= 6 &&
-    sellScore - buyScore >= 2 &&
-    emaSell &&
-    macdSell &&
-    rsi >= 32 &&
-    rsi <= 50 &&
-    candleSell &&
-    sellHasRoom &&
-    (!higherTrendBuy)
-  ) {
-    signal = "SELL";
-    reason =
-      "EMA ও MACD নিম্নমুখী, RSI অনুকূলে এবং ক্যান্ডেল SELL-এর পক্ষে।";
-  }
-
+  // Avoid counting near-identical triggers as independent votes; the strategy
+  // names remain visible, but direction strength is quality-weighted.
+  const sum = arr=>arr.reduce((n,x)=>n+x.weight,0);
+  const buyStrength=sum(buy), sellStrength=sum(sell);
+  const buyCount=buy.length, sellCount=sell.length;
+  const alignedBuy=(trend5==="UP"?1:0)+(trend10==="UP"?1:0);
+  const alignedSell=(trend5==="DOWN"?1:0)+(trend10==="DOWN"?1:0);
+  const finalBuy=buyStrength+alignedBuy*0.8;
+  const finalSell=sellStrength+alignedSell*0.8;
+  const gap=Math.abs(finalBuy-finalSell);
+  let signal="WAIT", reason="এখনো কোনো দিকেই যথেষ্ট শক্তিশালী ও পরিষ্কার সেটআপ নেই।";
+  if(finalBuy>=2.0&&finalBuy-finalSell>=1.25){signal="BUY";reason=`BUY-এর শক্তিশালী সেটআপ: ${buyCount}টি Strategy মিলেছে (${buy.map(x=>x.name).join(", ")}); ৫M=${trend5}, ১০M=${trend10}।`}
+  else if(finalSell>=2.0&&finalSell-finalBuy>=1.25){signal="SELL";reason=`SELL-এর শক্তিশালী সেটআপ: ${sellCount}টি Strategy মিলেছে (${sell.map(x=>x.name).join(", ")}); ৫M=${trend5}, ১০M=${trend10}।`}
+  else if(buyCount&&sellCount){reason=`Signal Conflict: BUY ${buyCount}টি / SELL ${sellCount}টি। শক্তির পার্থক্য কম, তাই WAIT।`}
+  const matched=signal==="BUY"?buy:signal==="SELL"?sell:[];
+  const confidence=Math.min(95,Math.round(45+Math.max(finalBuy,finalSell)*3+gap*2));
+  const strategySummary=matched.length?matched.map(x=>x.name):[];
   return {
-    pair,
-    signal,
-    reason,
-    technicalScore: Math.max(buyScore, sellScore),
-    buyScore,
-    sellScore,
-    dataStatus: "VALID",
-    price: last.close,
-
-    indicators: {
-      rsi: Number(rsi.toFixed(2)),
-      ema9: Number(ema9.toFixed(6)),
-      ema21: Number(ema21.toFixed(6)),
-      macd: Number(macd.value.toFixed(6)),
-      macdSignal: Number(macd.signal.toFixed(6)),
-      macdHistogram: Number(macd.histogram.toFixed(6)),
-      adx: Number(adx.toFixed(2)),
-      atr: Number(atr.toFixed(6)),
-      support: Number(support.toFixed(6)),
-      resistance: Number(resistance.toFixed(6)),
-      fiveMinuteTrend: higherTrendBuy
-        ? "UP"
-        : higherTrendSell
-          ? "DOWN"
-          : "SIDEWAYS"
-    },
-
-    analysisTime: new Date().toISOString(),
-    expiry: "1 Minute"
+    pair,signal,reason,technicalScore:signal==="WAIT"?0:confidence,
+    buyScore:Number(finalBuy.toFixed(2)),sellScore:Number(finalSell.toFixed(2)),
+    buyStrategyCount:buyCount,sellStrategyCount:sellCount,
+    matchedStrategyCount:matched.length,matchedStrategies:strategySummary,
+    buyStrategies:buy.map(x=>x.name),sellStrategies:sell.map(x=>x.name),
+    strategyDetails:{buy,sell},
+    timeframeAnalysis:{"1M":signal==="BUY"?"BUY":signal==="SELL"?"SELL":"MIXED","5M":trend5,"10M":trend10},
+    dataStatus:"VALID",price:last.close,
+    indicators:{rsi:Number(rsi.toFixed(2)),ema9:Number(ema9.toFixed(6)),ema21:Number(ema21.toFixed(6)),macd:Number(macd.value.toFixed(6)),macdSignal:Number(macd.signal.toFixed(6)),macdHistogram:Number(macd.histogram.toFixed(6)),adx:Number(adx.toFixed(2)),atr:Number(atr.toFixed(6)),support:Number(support.toFixed(6)),resistance:Number(resistance.toFixed(6)),fiveMinuteTrend:trend5,tenMinuteTrend:trend10,stochastic:Number(stochastic.toFixed(2)),cci:Number(cci.toFixed(2))},
+    analysisTime:new Date().toISOString(),expiry:"1 Minute"
   };
 }
 
@@ -498,39 +538,8 @@ function analyzeCandles(pair, candles) {
 // -----------------------------
 
 async function scanPair(pair) {
-  if (pair === excludedPair) {
-    return {
-      pair,
-      payout: getPayout(pair),
-      signal: "WAIT",
-      technicalScore: null,
-      dataStatus: "PAYOUT_BLOCKED",
-      reason: "এই মার্কেটটি বাদ দেওয়া হয়েছে।"
-    };
-  }
-
-  const payout = getPayout(pair);
-
-  // গুরুত্বপূর্ণ পরিবর্তন:
-  // Payout অজানা হলেও মার্কেটের ডাটা বিশ্লেষণ হবে।
-  if (payout !== null && payout < MIN_PAYOUT) {
-    return {
-      pair,
-      payout,
-      signal: "WAIT",
-      technicalScore: null,
-      dataStatus: "PAYOUT_BLOCKED",
-      reason: "Payout ৭০%-এর নিচে।"
-    };
-  }
-
   const candles = await getMarketData(pair);
-  const analysis = analyzeCandles(pair, candles);
-
-  analysis.payout = payout;
-  analysis.payoutRequired = payout === null;
-
-  return analysis;
+  return analyzeCandles(pair, candles);
 }
 
 
@@ -543,111 +552,17 @@ app.get("/api/health", (req, res) => {
     status: "ok",
     message: "Auto Best Market Signal Engine running",
     twelveDataConfigured: Boolean(API_KEY),
-    analysisEngine: "Rule-Based JavaScript",
+    analysisEngine: "30 Independent Strategy Evaluators + Weighted Conflict Resolver",
+    strategyCount: 30,
+    analysisTimeframes: ["1min", "5min", "10min"],
     aiApiUsed: false,
     pairs: PAIRS,
-    timeframe: "1 Minute",
-    minimumPayout: MIN_PAYOUT,
-    payouts: PAYOUTS,
-    excludedPair,
+    timeframe: "1M / 5M / 10M Multi-Timeframe",
+    strategyEngine: "30 Independent Strategy Evaluators",
     requestGapMs: REQUEST_GAP
   });
 });
 
-
-// -----------------------------
-// SAVE PAYOUT
-// -----------------------------
-
-app.post("/api/payout", (req, res) => {
-  const { pair, payout } = req.body || {};
-
-  if (!PAIRS.includes(pair)) {
-    return res.status(400).json({
-      success: false,
-      message: "সঠিক মার্কেট নির্বাচন করুন।"
-    });
-  }
-
-  const value = Number(payout);
-
-  if (
-    payout === "" ||
-    payout === null ||
-    payout === undefined ||
-    !Number.isFinite(value) ||
-    value < 0 ||
-    value > 100
-  ) {
-    return res.status(400).json({
-      success: false,
-      message: "০ থেকে ১০০-এর মধ্যে Payout লিখুন।"
-    });
-  }
-
-  if (
-    value < MIN_PAYOUT &&
-    excludedPair &&
-    excludedPair !== pair
-  ) {
-    return res.status(409).json({
-      success: false,
-      message: "একটি মার্কেট আগে থেকেই বাদ আছে। আগে Reset করুন।",
-      excludedPair
-    });
-  }
-
-  if (excludedPair === pair && value >= MIN_PAYOUT) {
-    return res.status(409).json({
-      success: false,
-      message: "এই মার্কেট ফিরিয়ে আনতে RESET MARKETS চাপুন।",
-      excludedPair
-    });
-  }
-
-  PAYOUTS[pair] = value;
-
-  if (value < MIN_PAYOUT) {
-    excludedPair = pair;
-  }
-
-  cache.delete(pair);
-  lastScan = null;
-
-  res.json({
-    success: true,
-    pair,
-    payout: value,
-    excludedPair,
-    minimumPayout: MIN_PAYOUT,
-    message: value < MIN_PAYOUT
-      ? `${pair} বাদ দেওয়া হয়েছে। অন্য মার্কেট খোঁজা হবে।`
-      : `${pair} এর Payout সংরক্ষণ হয়েছে।`
-  });
-});
-
-
-// -----------------------------
-// RESET MARKETS
-// -----------------------------
-
-app.post("/api/reset-markets", (req, res) => {
-  excludedPair = null;
-
-  for (const pair of PAIRS) {
-    PAYOUTS[pair] = null;
-    cache.delete(pair);
-  }
-
-  lastScan = null;
-
-  res.json({
-    success: true,
-    message: "সব মার্কেট আবার চালু হয়েছে।",
-    excludedPair: null,
-    payouts: PAYOUTS
-  });
-});
 
 
 // -----------------------------
@@ -734,14 +649,10 @@ app.get("/api/scan", async (req, res) => {
       results,
       validMarkets,
       rateLimited,
-      excludedPair,
-      payouts: PAYOUTS,
       scanTime: new Date().toISOString(),
 
       message: selected
-        ? selected.payoutRequired
-          ? "সেরা সেটআপ পাওয়া গেছে। এবার এই মার্কেটের Payout লিখুন।"
-          : "সেরা উপযুক্ত সিগন্যাল পাওয়া গেছে।"
+        ? "সেরা উপযুক্ত সিগন্যাল পাওয়া গেছে।"
         : "এখন উপযুক্ত সেটআপ নেই। WAIT করুন।"
     };
 
@@ -771,37 +682,9 @@ app.get("/api/analyze", async (req, res) => {
     });
   }
 
-  if (pair === excludedPair) {
-    return res.status(403).json({
-      success: false,
-      message: "এই মার্কেটটি বাদ দেওয়া হয়েছে।"
-    });
-  }
-
-  const payout = getPayout(pair);
-
-  if (payout === null) {
-    return res.status(403).json({
-      success: false,
-      message: "এই মার্কেটের Payout আগে লিখুন।",
-      payoutRequired: true
-    });
-  }
-
-  if (payout < MIN_PAYOUT) {
-    return res.status(403).json({
-      success: false,
-      message: "Payout ৭০%-এর নিচে।",
-      payout
-    });
-  }
-
   try {
     const candles = await getMarketData(pair, true);
     const result = analyzeCandles(pair, candles);
-
-    result.payout = payout;
-    result.payoutRequired = false;
 
     res.json({
       success: true,
