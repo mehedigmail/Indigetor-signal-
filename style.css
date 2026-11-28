@@ -348,3 +348,47 @@ button {
     font-size: 24px;
   }
 }
+
+
+/* Signal performance tracker - follows the existing dashboard style */
+.performance-card { min-height: 0; }
+.performance-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+  margin: 4px 0 10px;
+}
+.performance-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 11px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #0c1526;
+}
+.performance-grid span { color: var(--muted); font-size: 11px; }
+.performance-grid strong { color: var(--text); font-size: 21px; font-variant-numeric: tabular-nums; }
+.performance-grid .win-text { color: var(--green); }
+.performance-grid .loss-text { color: var(--red); }
+.history-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.history-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: #0c1526;
+  font-size: 12px;
+}
+.history-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.history-main strong { color: var(--text); }
+.history-main span { color: var(--muted); overflow-wrap: anywhere; }
+.history-result { font-weight: 900; letter-spacing: .4px; }
+.history-result.WIN { color: var(--green); }
+.history-result.LOSS { color: var(--red); }
+.history-result.DRAW, .history-result.PENDING { color: var(--yellow); }
+.history-empty { color: var(--muted); font-size: 12px; padding: 10px 0; }
+.strategy-history-heading { margin-top: 20px; margin-bottom: 8px; }
