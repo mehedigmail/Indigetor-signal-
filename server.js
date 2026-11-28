@@ -435,8 +435,17 @@ function analyzeCandles(pair, candles) {
   const resistanceBounce=near(last.high,resistance,atr*0.35)&&bearish&&last.close<last.high-range*0.55;
   if(supportBounce)add("Support & Resistance Bounce","BUY",3,"1M");
   if(resistanceBounce)add("Support & Resistance Bounce","SELL",3,"1M");
-  if(last.close>priorHigh && prev.close<=priorHigh && bullish)add("Breakout & Retest","BUY",2.5,"1M");
-  if(last.close<priorLow && prev.close>=priorLow && bearish)add("Breakout & Retest","SELL",2.5,"1M");
+  // True breakout -> retest -> rejection sequence (not a breakout candle alone).
+  const retestWindow = candles.slice(-22, -2);
+  const breakoutHigh = Math.max(...retestWindow.map(c => c.high));
+  const breakoutLow = Math.min(...retestWindow.map(c => c.low));
+  const breakoutCandle = candles[candles.length - 2];
+  const bullishBreakoutRetest = breakoutCandle.close > breakoutHigh &&
+    last.low <= breakoutHigh + atr * 0.18 && last.close > breakoutHigh && bullish;
+  const bearishBreakoutRetest = breakoutCandle.close < breakoutLow &&
+    last.high >= breakoutLow - atr * 0.18 && last.close < breakoutLow && bearish;
+  if(bullishBreakoutRetest)add("Breakout & Retest","BUY",3,"1M");
+  if(bearishBreakoutRetest)add("Breakout & Retest","SELL",3,"1M");
   if(ema9>ema21&&last.low<=ema9+atr*.15&&bullish)add("Trend Following Pullback","BUY",2.5,"1M/5M");
   if(ema9<ema21&&last.high>=ema9-atr*.15&&bearish)add("Trend Following Pullback","SELL",2.5,"1M/5M");
   if(bullishPin||bullishEngulf)add("Candlestick Rejection & Wick Reading","BUY",3,"1M");
@@ -449,8 +458,10 @@ function analyzeCandles(pair, candles) {
   if(nearRound&&bearish&&upperWick>body)add("Round Number / Psychological Level","SELL",2.5,"1M");
   if(ema9>ema21&&ema21>ema50&&last.close>ema9&&adx>=16)add("Moving Average Trend Alignment","BUY",2,"1M/5M");
   if(ema9<ema21&&ema21<ema50&&last.close<ema9&&adx>=16)add("Moving Average Trend Alignment","SELL",2,"1M/5M");
-  if(last.close>vwapProxy&&prev.close<=vwapProxy&&bullish)add("VWAP Strategy","BUY",2,"1M");
-  if(last.close<vwapProxy&&prev.close>=vwapProxy&&bearish)add("VWAP Strategy","SELL",2,"1M");
+  // Twelve Data candle response used here has no dependable traded-volume field.
+  // Keep this legacy strategy visible but give the price-mean proxy low influence.
+  if(last.close>vwapProxy&&prev.close<=vwapProxy&&bullish)add("VWAP Strategy (Price-Mean Proxy)","BUY",0.75,"1M");
+  if(last.close<vwapProxy&&prev.close>=vwapProxy&&bearish)add("VWAP Strategy (Price-Mean Proxy)","SELL",0.75,"1M");
   if(near(last.close,fib618,atr*.18)&&bullish&&ema9>ema21)add("Fibonacci Retracement","BUY",2.5,"1M/5M");
   if(near(last.close,fib382,atr*.18)&&bearish&&ema9<ema21)add("Fibonacci Retracement","SELL",2.5,"1M/5M");
   if(near(last.low,demand,atr*.2)&&bullish)add("Demand Zone Reaction","BUY",2.5,"1M/5M");
@@ -501,32 +512,92 @@ function analyzeCandles(pair, candles) {
   if(topTouches>=2&&last.close>priorHigh&&bullish)add("Chart Pattern Recognition","BUY",2.5,"1M/5M");
   if(bottomTouches>=2&&last.close<priorLow&&bearish)add("Chart Pattern Recognition","SELL",2.5,"1M/5M");
 
-  // Avoid counting near-identical triggers as independent votes; the strategy
-  // names remain visible, but direction strength is quality-weighted.
-  const sum = arr=>arr.reduce((n,x)=>n+x.weight,0);
-  const buyStrength=sum(buy), sellStrength=sum(sell);
+  // Group correlated strategies into independent evidence families.
+  // Only the strongest trigger in each family contributes to the score.
+  const familyOf = name => {
+    if (/Support & Resistance|Demand Zone|Supply Zone|Fibonacci|Round Number|Mid-Range/.test(name)) return "Levels";
+    if (/EMA|Moving Average|Trend Following|Market Structure|5M Trend|10M Higher|ADX \+ Directional|SMA \/ Moving/.test(name)) return "Trend";
+    if (/Candlestick|Engulfing|Liquidity Sweep|Order Block|Fair Value Gap|Breakout & Retest|Support \/ Resistance Flip|Chart Pattern/.test(name)) return "Price Action";
+    if (/Bollinger|Stochastic|CCI|MACD|VWAP/.test(name)) return "Momentum";
+    if (/ATR Volatility/.test(name)) return "Volatility";
+    return "Other";
+  };
+  const familyScores = arr => {
+    const groups = new Map();
+    for (const item of arr) {
+      const family = familyOf(item.name);
+      groups.set(family, Math.max(groups.get(family) || 0, item.weight));
+    }
+    return { score: [...groups.values()].reduce((a,b)=>a+b,0), count: groups.size, names: [...groups.keys()] };
+  };
+  const buyEvidence = familyScores(buy);
+  const sellEvidence = familyScores(sell);
   const buyCount=buy.length, sellCount=sell.length;
   const alignedBuy=(trend5==="UP"?1:0)+(trend10==="UP"?1:0);
   const alignedSell=(trend5==="DOWN"?1:0)+(trend10==="DOWN"?1:0);
-  const finalBuy=buyStrength+alignedBuy*0.8;
-  const finalSell=sellStrength+alignedSell*0.8;
+  const fiveMinuteOpposesBuy = trend5 === "DOWN";
+  const fiveMinuteOpposesSell = trend5 === "UP";
+  const tenMinuteOpposesBuy = trend10 === "DOWN";
+  const tenMinuteOpposesSell = trend10 === "UP";
+  const finalBuy = buyEvidence.score + alignedBuy*0.55 - (fiveMinuteOpposesBuy?1.35:0) - (tenMinuteOpposesBuy?0.45:0);
+  const finalSell = sellEvidence.score + alignedSell*0.55 - (fiveMinuteOpposesSell?1.35:0) - (tenMinuteOpposesSell?0.45:0);
   const gap=Math.abs(finalBuy-finalSell);
-  let signal="WAIT", reason="এখনো কোনো দিকেই যথেষ্ট শক্তিশালী ও পরিষ্কার সেটআপ নেই।";
-  if(finalBuy>=2.0&&finalBuy-finalSell>=1.25){signal="BUY";reason=`BUY-এর শক্তিশালী সেটআপ: ${buyCount}টি Strategy মিলেছে (${buy.map(x=>x.name).join(", ")}); ৫M=${trend5}, ১০M=${trend10}।`}
-  else if(finalSell>=2.0&&finalSell-finalBuy>=1.25){signal="SELL";reason=`SELL-এর শক্তিশালী সেটআপ: ${sellCount}টি Strategy মিলেছে (${sell.map(x=>x.name).join(", ")}); ৫M=${trend5}, ১০M=${trend10}।`}
-  else if(buyCount&&sellCount){reason=`Signal Conflict: BUY ${buyCount}টি / SELL ${sellCount}টি। শক্তির পার্থক্য কম, তাই WAIT।`}
+
+  // Entry-quality guards: avoid doji/weak candles, extreme chase candles,
+  // and entries immediately into nearby opposing levels.
+  const bodyRatio = body / Math.max(range, 1e-12);
+  const candleTooExtended = range > atr * 1.85;
+  const weakCandle = bodyRatio < 0.16 || doji;
+  const buyRoom = resistance - last.close;
+  const sellRoom = last.close - support;
+  const buyBlockedByResistance = buyRoom < atr * 0.30 && !near(last.close, support, atr*0.25);
+  const sellBlockedBySupport = sellRoom < atr * 0.30 && !near(last.close, resistance, atr*0.25);
+  const buyReversalEvidence = buy.some(x => /Support & Resistance Bounce|Liquidity Sweep|Candlestick Rejection|Demand Zone/.test(x.name));
+  const sellReversalEvidence = sell.some(x => /Support & Resistance Bounce|Liquidity Sweep|Candlestick Rejection|Supply Zone/.test(x.name));
+  const buyTrendEvidence = trend5 === "UP" || trend5 === "SIDEWAYS" || buyReversalEvidence;
+  const sellTrendEvidence = trend5 === "DOWN" || trend5 === "SIDEWAYS" || sellReversalEvidence;
+  const buyQualityPass = !weakCandle && !candleTooExtended && !buyBlockedByResistance && buyTrendEvidence;
+  const sellQualityPass = !weakCandle && !candleTooExtended && !sellBlockedBySupport && sellTrendEvidence;
+
+  let signal="WAIT", reason="এখনো যথেষ্ট স্বাধীন Confirmation ও ভালো Entry পাওয়া যায়নি।";
+  const minFamilyCount = 2;
+  if(finalBuy>=5.0 && finalBuy-finalSell>=1.6 && buyEvidence.count>=minFamilyCount && buyQualityPass){
+    signal="BUY";
+    reason=`BUY সেটআপ পাস: ${buyCount}টি Strategy, ${buyEvidence.count}টি স্বাধীন ক্যাটাগরি; ৫M=${trend5}, ১০M=${trend10}।`;
+  } else if(finalSell>=5.0 && finalSell-finalBuy>=1.6 && sellEvidence.count>=minFamilyCount && sellQualityPass){
+    signal="SELL";
+    reason=`SELL সেটআপ পাস: ${sellCount}টি Strategy, ${sellEvidence.count}টি স্বাধীন ক্যাটাগরি; ৫M=${trend5}, ১০M=${trend10}।`;
+  } else if(buyCount&&sellCount){
+    reason=`দুই দিকেই সংকেত আছে: BUY ${buyCount}টি / SELL ${sellCount}টি। স্বাধীন Confirmation বা Entry Quality যথেষ্ট নয়, তাই WAIT।`;
+  } else if(weakCandle){
+    reason="শেষ ক্যান্ডেল দুর্বল/Doji; পরিষ্কার Entry Confirmation-এর অপেক্ষা।";
+  } else if(candleTooExtended){
+    reason="শেষ ক্যান্ডেল ATR-এর তুলনায় অতিরিক্ত বড়; দেরিতে Entry এড়াতে WAIT।";
+  } else if((buyCount&&!buyQualityPass)||(sellCount&&!sellQualityPass)){
+    reason="Strategy মিলেছে, কিন্তু Trend বা সামনে থাকা Support/Resistance-এর কারণে Entry ঝুঁকিপূর্ণ। WAIT।";
+  }
+
   const matched=signal==="BUY"?buy:signal==="SELL"?sell:[];
-  const confidence=Math.min(95,Math.round(45+Math.max(finalBuy,finalSell)*3+gap*2));
+  // This is a technical quality score, not a statistical win probability.
+  const chosenScore = signal==="BUY"?finalBuy:signal==="SELL"?finalSell:Math.max(finalBuy,finalSell);
+  const chosenFamilies = signal==="BUY"?buyEvidence.count:signal==="SELL"?sellEvidence.count:Math.max(buyEvidence.count,sellEvidence.count);
+  const technicalScore = signal==="WAIT" ? 0 : Math.min(92,Math.round(52 + chosenScore*3 + chosenFamilies*2));
   const strategySummary=matched.length?matched.map(x=>x.name):[];
   return {
-    pair,signal,reason,technicalScore:signal==="WAIT"?0:confidence,
+    pair,signal,reason,technicalScore,
     buyScore:Number(finalBuy.toFixed(2)),sellScore:Number(finalSell.toFixed(2)),
     buyStrategyCount:buyCount,sellStrategyCount:sellCount,
+    buyFamilyCount:buyEvidence.count,sellFamilyCount:sellEvidence.count,
+    buyFamilies:buyEvidence.names,sellFamilies:sellEvidence.names,
+    entryQuality:{weakCandle,candleTooExtended,buyBlockedByResistance,sellBlockedBySupport,buyRoom:Number(buyRoom.toFixed(6)),sellRoom:Number(sellRoom.toFixed(6))},
     matchedStrategyCount:matched.length,matchedStrategies:strategySummary,
     buyStrategies:buy.map(x=>x.name),sellStrategies:sell.map(x=>x.name),
     strategyDetails:{buy,sell},
     timeframeAnalysis:{"1M":signal==="BUY"?"BUY":signal==="SELL"?"SELL":"MIXED","5M":trend5,"10M":trend10},
     dataStatus:"VALID",price:last.close,
+    signalCandleTime:last.time,
+    lastClosedCandle:{time:last.time,open:last.open,high:last.high,low:last.low,close:last.close},
+    recentCandles:candles.slice(-5).map(c=>({time:c.time,open:c.open,high:c.high,low:c.low,close:c.close})),
     indicators:{rsi:Number(rsi.toFixed(2)),ema9:Number(ema9.toFixed(6)),ema21:Number(ema21.toFixed(6)),macd:Number(macd.value.toFixed(6)),macdSignal:Number(macd.signal.toFixed(6)),macdHistogram:Number(macd.histogram.toFixed(6)),adx:Number(adx.toFixed(2)),atr:Number(atr.toFixed(6)),support:Number(support.toFixed(6)),resistance:Number(resistance.toFixed(6)),fiveMinuteTrend:trend5,tenMinuteTrend:trend10,stochastic:Number(stochastic.toFixed(2)),cci:Number(cci.toFixed(2))},
     analysisTime:new Date().toISOString(),expiry:"1 Minute"
   };
@@ -552,13 +623,13 @@ app.get("/api/health", (req, res) => {
     status: "ok",
     message: "Auto Best Market Signal Engine running",
     twelveDataConfigured: Boolean(API_KEY),
-    analysisEngine: "30 Independent Strategy Evaluators + Weighted Conflict Resolver",
+    analysisEngine: "30 Strategy Evaluators + Independent-Family Confluence + Entry Quality Guards",
     strategyCount: 30,
     analysisTimeframes: ["1min", "5min", "10min"],
     aiApiUsed: false,
     pairs: PAIRS,
     timeframe: "1M / 5M / 10M Multi-Timeframe",
-    strategyEngine: "30 Independent Strategy Evaluators",
+    strategyEngine: "30 Strategy Evaluators / 5 Evidence Families",
     requestGapMs: REQUEST_GAP
   });
 });
