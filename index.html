@@ -32,14 +32,23 @@
 
     <section class="page-view active" id="page-dashboard" data-view="dashboard">
       <div class="page-heading">
-        <div><p class="eyebrow">CONTROL CENTER</p><h2>Dashboard</h2></div>
+        <div>
+          <p class="eyebrow">CONTROL CENTER</p>
+          <h2>Dashboard</h2>
+        </div>
         <span class="page-tag">1M EXPIRY</span>
       </div>
 
       <section class="panel market-picker">
-        <div class="panel-title-row"><div><p class="eyebrow">MARKET SELECTION</p><h3>Choose your market</h3></div><span class="live-indicator">MANUAL</span></div>
+        <div class="panel-title-row">
+          <div>
+            <p class="eyebrow">MARKET SELECTION</p>
+            <h3>Choose your market</h3>
+          </div>
+          <span class="live-indicator">MANUAL</span>
+        </div>
         <p class="muted-copy">একটি Real Market নির্বাচন করে Analysis চালু করুন। বট অন্য মার্কেটে নিজে থেকে যাবে না।</p>
-        <select id="marketSelect" class="market-select">
+        <select id="marketSelect" class="market-select" aria-label="Choose your market">
           <option value="">-- Select a market --</option>
           <option value="EUR/USD">EUR/USD</option>
           <option value="GBP/USD">GBP/USD</option>
@@ -53,8 +62,17 @@
 
       <section class="signal-layout">
         <div class="signal-panel panel">
-          <div class="panel-title-row"><div><p class="eyebrow">CURRENT DECISION</p><h3>Trading Signal</h3></div><span class="page-tag">LIVE ENGINE</span></div>
-          <div class="signal-line"><div class="signal-value wait" id="signal">WAIT</div><span id="signalNewBadge" class="new-badge" hidden>NEW</span></div>
+          <div class="panel-title-row">
+            <div>
+              <p class="eyebrow">CURRENT DECISION</p>
+              <h3>Trading Signal</h3>
+            </div>
+            <span class="page-tag">LIVE ENGINE</span>
+          </div>
+          <div class="signal-line">
+            <div class="signal-value wait" id="signal">WAIT</div>
+            <span id="signalNewBadge" class="new-badge" hidden>NEW</span>
+          </div>
           <p class="card-subtitle" id="signalSubtitle">নির্বাচিত মার্কেট বিশ্লেষণের অপেক্ষায়</p>
           <div class="signal-divider"></div>
           <div class="signal-facts">
@@ -64,6 +82,7 @@
             <div><span>Next Analysis</span><strong class="timer-value" id="nextSignalCheck">--</strong></div>
           </div>
         </div>
+
         <div class="side-stack">
           <div class="panel compact-panel">
             <p class="eyebrow">ENGINE STATUS</p>
@@ -90,20 +109,43 @@
       <p class="timing-note">Signal তৈরি হবে সম্পূর্ণ ১ মিনিটের ক্যান্ডেল বন্ধ হওয়ার পর। নতুন BUY/SELL সিগন্যালের পাশে ৫ সেকেন্ড NEW দেখাবে।</p>
     </section>
 
-    <section class="page-view" id="page-analysis" data-view="analysis" hidden>
-      <div class="page-heading"><div><p class="eyebrow">MARKET INTELLIGENCE</p><h2>Market Analysis</h2></div><span class="page-tag">1M / 5M / 10M</span></div>
+    <section class="page-view" id="page-analysis" data-view="analysis">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">MARKET INTELLIGENCE</p>
+          <h2>Market Analysis</h2>
+        </div>
+        <span class="page-tag">1M / 5M / 10M</span>
+      </div>
+
       <div class="panel">
-        <div class="panel-title-row"><div><p class="eyebrow">TIMEFRAME ALIGNMENT</p><h3>Multi-Timeframe View</h3></div><span class="muted-label" id="analysisPairLabel">No market</span></div>
+        <div class="panel-title-row">
+          <div>
+            <p class="eyebrow">TIMEFRAME ALIGNMENT</p>
+            <h3>Multi-Timeframe View</h3>
+          </div>
+          <span class="muted-label" id="analysisPairLabel">No market</span>
+        </div>
         <div class="timeframe-grid">
           <div class="timeframe-box"><span>1 MINUTE</span><strong id="tf1m">--</strong><small>Entry direction</small></div>
           <div class="timeframe-box"><span>5 MINUTE</span><strong id="tf5m">--</strong><small>Trend confirmation</small></div>
           <div class="timeframe-box"><span>10 MINUTE</span><strong id="tf10m">--</strong><small>Market context</small></div>
         </div>
       </div>
+
       <div class="panel">
-        <div class="panel-title-row"><div><p class="eyebrow">TECHNICAL DATA</p><h3>Indicator Snapshot</h3></div><span class="muted-label">Last completed candle</span></div>
-        <div class="indicator-grid" id="indicatorGrid"><div class="empty-state">Analysis চালু হলে Indicator Data এখানে দেখা যাবে।</div></div>
+        <div class="panel-title-row">
+          <div>
+            <p class="eyebrow">TECHNICAL DATA</p>
+            <h3>Indicator Snapshot</h3>
+          </div>
+          <span class="muted-label">Last completed candle</span>
+        </div>
+        <div class="indicator-grid" id="indicatorGrid">
+          <div class="empty-state">Analysis চালু হলে Indicator Data এখানে দেখা যাবে।</div>
+        </div>
       </div>
+
       <div class="panel">
         <p class="eyebrow">PRICE STRUCTURE</p>
         <div class="level-grid">
@@ -114,27 +156,71 @@
       </div>
     </section>
 
-    <section class="page-view" id="page-strategies" data-view="strategies" hidden>
-      <div class="page-heading"><div><p class="eyebrow">30 STRATEGY ENGINE</p><h2>Strategy Signals</h2></div><span class="page-tag">30 ACTIVE RULES</span></div>
+    <section class="page-view" id="page-strategies" data-view="strategies">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">30 STRATEGY ENGINE</p>
+          <h2>Strategy Signals</h2>
+        </div>
+        <span class="page-tag">30 ACTIVE RULES</span>
+      </div>
+
       <div class="panel">
-        <div class="panel-title-row"><div><p class="eyebrow">CURRENT CANDLE</p><h3>Strategy Confirmation</h3></div><span class="muted-label" id="strategyPairLabel">No market</span></div>
+        <div class="panel-title-row">
+          <div>
+            <p class="eyebrow">CURRENT CANDLE</p>
+            <h3>Strategy Confirmation</h3>
+          </div>
+          <span class="muted-label" id="strategyPairLabel">No market</span>
+        </div>
         <div class="strategy-summary-grid">
           <div><span>BUY triggers</span><strong id="buyStrategyCount">0</strong></div>
           <div><span>SELL triggers</span><strong id="sellStrategyCount">0</strong></div>
           <div><span>Matched families</span><strong id="matchedFamilyCount">0</strong></div>
         </div>
       </div>
+
       <div class="strategy-columns">
-        <div class="panel strategy-panel"><div class="panel-title-row"><h3>BUY Conditions</h3><span class="direction-dot buy-dot"></span></div><div class="strategy-list" id="buyStrategyList"><div class="empty-state">এখনো কোনো BUY Strategy trigger করেনি।</div></div></div>
-        <div class="panel strategy-panel"><div class="panel-title-row"><h3>SELL Conditions</h3><span class="direction-dot sell-dot"></span></div><div class="strategy-list" id="sellStrategyList"><div class="empty-state">এখনো কোনো SELL Strategy trigger করেনি।</div></div></div>
+        <div class="panel strategy-panel">
+          <div class="panel-title-row">
+            <h3>BUY Conditions</h3>
+            <span class="direction-dot buy-dot"></span>
+          </div>
+          <div class="strategy-list" id="buyStrategyList">
+            <div class="empty-state">এখনো কোনো BUY Strategy trigger করেনি।</div>
+          </div>
+        </div>
+
+        <div class="panel strategy-panel">
+          <div class="panel-title-row">
+            <h3>SELL Conditions</h3>
+            <span class="direction-dot sell-dot"></span>
+          </div>
+          <div class="strategy-list" id="sellStrategyList">
+            <div class="empty-state">এখনো কোনো SELL Strategy trigger করেনি।</div>
+          </div>
+        </div>
       </div>
       <p class="timing-note">এখানে শুধু সর্বশেষ সম্পন্ন ক্যান্ডেলে Trigger হওয়া Strategy দেখানো হবে। এটি সব ৩০টি Strategy-এর পূর্ণ তালিকা নয়।</p>
     </section>
 
-    <section class="page-view" id="page-performance" data-view="performance" hidden>
-      <div class="page-heading"><div><p class="eyebrow">RESULT TRACKING</p><h2>Performance</h2></div><span class="page-tag">LOCAL HISTORY</span></div>
+    <section class="page-view" id="page-performance" data-view="performance">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">RESULT TRACKING</p>
+          <h2>Performance</h2>
+        </div>
+        <span class="page-tag">LOCAL HISTORY</span>
+      </div>
+
       <div class="panel performance-card">
-        <div class="panel-title-row"><div><p class="eyebrow">SIGNAL OUTCOMES</p><h3>WIN / LOSS Summary</h3></div><span class="muted-label">1-minute candle result</span></div>
+        <div class="panel-title-row">
+          <div>
+            <p class="eyebrow">SIGNAL OUTCOMES</p>
+            <h3>WIN / LOSS Summary</h3>
+          </div>
+          <span class="muted-label">1-minute candle result</span>
+        </div>
         <div class="performance-grid">
           <div><span>Total</span><strong id="totalSignals">0</strong></div>
           <div><span>WIN</span><strong class="win-text" id="winSignals">0</strong></div>
@@ -145,11 +231,36 @@
         </div>
         <p class="analysis-meta" id="performanceNote">Entry: সিগন্যাল ক্যান্ডেলের পরের ক্যান্ডেলের Open; ফলাফল: সেই ক্যান্ডেলের Close।</p>
       </div>
-      <div class="panel"><div class="panel-title-row"><div><p class="eyebrow">RECENT RESULTS</p><h3>Signal History</h3></div></div><div class="history-list" id="signalHistory"><div class="history-empty">এখনো কোনো সিগন্যালের ফলাফল নেই।</div></div></div>
-      <div class="panel"><div class="panel-title-row"><div><p class="eyebrow">STRATEGY QUALITY</p><h3>Strategy Performance</h3></div></div><div class="history-list" id="strategyHistory"><div class="history-empty">Strategy ফলাফল জমা হলে এখানে দেখা যাবে।</div></div></div>
+
+      <div class="panel">
+        <div class="panel-title-row">
+          <div>
+            <p class="eyebrow">RECENT RESULTS</p>
+            <h3>Signal History</h3>
+          </div>
+        </div>
+        <div class="history-list" id="signalHistory">
+          <div class="history-empty">এখনো কোনো সিগন্যালের ফলাফল নেই।</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title-row">
+          <div>
+            <p class="eyebrow">STRATEGY QUALITY</p>
+            <h3>Strategy Performance</h3>
+          </div>
+        </div>
+        <div class="history-list" id="strategyHistory">
+          <div class="history-empty">Strategy ফলাফল জমা হলে এখানে দেখা যাবে।</div>
+        </div>
+      </div>
     </section>
 
-    <footer class="disclaimer"><strong>Trading Risk Notice</strong><p>Signals are technical analysis outputs, not guaranteed predictions. WIN/LOSS history is calculated from the next candle's Open and Close, not from your broker account or actual payout.</p></footer>
+    <footer class="disclaimer">
+      <strong>Trading Risk Notice</strong>
+      <p>Signals are technical analysis outputs, not guaranteed predictions. WIN/LOSS history is calculated from the next candle's Open and Close, not from your broker account or actual payout.</p>
+    </footer>
   </main>
   <script src="script.js"></script>
 </body>
