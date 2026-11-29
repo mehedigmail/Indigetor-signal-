@@ -6,67 +6,76 @@ let countdownTimer = null;
 let nextCheckTimer = null;
 let requestController = null;
 let currentAnalysis = null;
-
-let weakCount = 0;
-let errorCount = 0;
 let scanBusy = false;
+let lastDisplayedSignalKey = "";
+let signalFlashTimer = null;
 
+const HISTORY_KEY = "personalBotSignalHistoryV1";
+const PAIRS = ["EUR/USD", "GBP/USD", "USD/JPY", "AUD/USD", "USD/CAD", "EUR/GBP"];
 
-const PAIRS = [
-  "EUR/USD",
-  "GBP/USD",
-  "USD/JPY",
-  "AUD/USD",
-  "USD/CAD",
-  "EUR/GBP"
-];
+// -----------------------------
+// NAVIGATION
+// -----------------------------
+function showPage(pageName) {
+  document.querySelectorAll(".page-view").forEach(view => {
+    const active = view.dataset.view === pageName;
+    view.classList.toggle("active", active);
+    view.hidden = !active;
+  });
+  document.querySelectorAll(".nav-item").forEach(button => {
+    button.classList.toggle("active", button.dataset.page === pageName);
+  });
+}
 
+document.querySelectorAll(".nav-item").forEach(button => {
+  button.addEventListener("click", () => showPage(button.dataset.page));
+});
+
+// -----------------------------
+// COMMON UI
+// -----------------------------
 function setStatus(text, color = "yellow") {
   $("statusText").textContent = text;
-
   const dot = document.querySelector(".status-dot");
-
   if (dot) {
-    dot.style.background =
-      color === "green" ? "#20d99a" :
-      color === "red" ? "#ff6178" :
-      "#ffbd59";
+    dot.style.background = color === "green" ? "#20d99a" : color === "red" ? "#ff6178" : "#ffbd59";
   }
 }
 
-function setSignal(signal, subtitle = "") {
+function setSignal(signal, subtitle = "", isNew = false) {
   const el = $("signal");
-
   el.textContent = signal || "WAIT";
-
-  el.className = "signal-value " +
-    (signal === "BUY" ? "call" :
-     signal === "SELL" ? "put" : "wait");
-
+  el.className = "signal-value " + (signal === "BUY" ? "call" : signal === "SELL" ? "put" : "wait");
   $("signalSubtitle").textContent = subtitle;
+
+  const badge = $("signalNewBadge");
+  clearTimeout(signalFlashTimer);
+  badge.hidden = true;
+  if (isNew && (signal === "BUY" || signal === "SELL")) {
+    badge.hidden = false;
+    signalFlashTimer = setTimeout(() => { badge.hidden = true; }, 5000);
+  }
 }
 
 function formatPrice(value, pair) {
-  if (value == null || !Number.isFinite(Number(value))) {
-    return "--";
-  }
-
-  const digits = pair && pair.includes("JPY") ? 3 : 6;
-
-  return Number(value).toFixed(digits);
+  if (value == null || !Number.isFinite(Number(value))) return "--";
+  return Number(value).toFixed(pair && pair.includes("JPY") ? 3 : 6);
 }
 
 function formatTime(date) {
-  return new Date(date).toLocaleTimeString();
+  return new Date(date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
+function directionLabel(value) {
+  if (value === "UP" || value === "BUY") return "BULLISH";
+  if (value === "DOWN" || value === "SELL") return "BEARISH";
+  if (value === "SIDEWAYS") return "SIDEWAYS";
+  return value || "--";
+}
 
 // -----------------------------
 // LOCAL SIGNAL RESULT TRACKER
 // -----------------------------
-
-const HISTORY_KEY = "personalBotSignalHistoryV1";
-
 function loadTradeStore() {
   try {
     const parsed = JSON.parse(localStorage.getItem(HISTORY_KEY) || "{}");
@@ -90,9 +99,7 @@ function saveTradeStore(store) {
 }
 
 function escapeHtml(value) {
-  return String(value ?? "").replace(/[&<>"']/g, char => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-  })[char]);
+  return String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 }
 
 function renderPerformance() {
@@ -103,16 +110,15 @@ function renderPerformance() {
   const draws = trades.filter(x => x.result === "DRAW").length;
   const pending = trades.filter(x => x.result === "PENDING").length;
   const decided = wins + losses;
-  const total = trades.length;
 
-  $("totalSignals").textContent = total;
+  $("totalSignals").textContent = trades.length;
   $("winSignals").textContent = wins;
   $("lossSignals").textContent = losses;
   $("drawSignals").textContent = draws;
   $("pendingSignals").textContent = pending;
   $("winRate").textContent = decided ? (wins / decided * 100).toFixed(1) + "%" : "--";
 
-  const recent = [...trades].reverse().slice(0, 8);
+  const recent = [...trades].reverse().slice(0, 20);
   $("signalHistory").innerHTML = recent.length ? recent.map(trade => {
     const when = trade.entryTime ? new Date(trade.entryTime).toLocaleString() : new Date(trade.createdAt).toLocaleString();
     const entry = trade.entryPrice == null ? "Entry অপেক্ষমাণ" : "Entry " + escapeHtml(trade.entryPrice);
@@ -130,7 +136,7 @@ function renderPerformance() {
       else row.draw++;
     }
   }
-  const strategyRows = [...byStrategy.entries()].sort((a,b) => (b[1].win+b[1].loss+b[1].draw) - (a[1].win+a[1].loss+a[1].draw)).slice(0, 10);
+  const strategyRows = [...byStrategy.entries()].sort((a, b) => (b[1].win + b[1].loss + b[1].draw) - (a[1].win + a[1].loss + a[1].draw));
   $("strategyHistory").innerHTML = strategyRows.length ? strategyRows.map(([name, row]) => {
     const count = row.win + row.loss + row.draw;
     const rate = row.win + row.loss ? (row.win / (row.win + row.loss) * 100).toFixed(0) + "%" : "--";
@@ -142,26 +148,25 @@ function updateTradeResults(result) {
   if (!result || result.dataStatus !== "VALID" || !Array.isArray(result.recentCandles)) return;
   const store = loadTradeStore();
 
-  // Resolve any pending trade only when its exact entry candle is available.
+  // Settle each pending result only from the exact next 1-minute candle.
   for (const trade of store.trades) {
     if (trade.result !== "PENDING" || trade.pair !== result.pair) continue;
     const candle = result.recentCandles.find(c => Number(c.time) === Number(trade.entryTime));
     if (!candle) continue;
     trade.entryPrice = Number(candle.open);
     trade.exitPrice = Number(candle.close);
-    if (candle.close === candle.open) trade.result = "DRAW";
+    if (Number(candle.close) === Number(candle.open)) trade.result = "DRAW";
     else if (trade.side === "BUY") trade.result = candle.close > candle.open ? "WIN" : "LOSS";
     else trade.result = candle.close < candle.open ? "WIN" : "LOSS";
     trade.completedAt = new Date().toISOString();
   }
 
-  // One result record per market, direction and evaluated signal candle.
   if (result.signal === "BUY" || result.signal === "SELL") {
     const signalCandleTime = Number(result.signalCandleTime || result.lastClosedCandle?.time || 0);
     const key = `${result.pair}|${result.signal}|${signalCandleTime}`;
     if (signalCandleTime && !store.seen.includes(key)) {
-      const analysisMs = Date.parse(result.analysisTime || new Date().toISOString());
-      const entryTime = Math.floor(analysisMs / 60000) * 60000 + 60000;
+      // The entry candle starts exactly when the signal candle ends.
+      const entryTime = signalCandleTime + 60000;
       store.seen.push(key);
       store.trades.push({
         id: key,
@@ -178,432 +183,254 @@ function updateTradeResults(result) {
       });
     }
   }
-
   saveTradeStore(store);
   renderPerformance();
 }
 
+// -----------------------------
+// ANALYSIS DETAIL PAGES
+// -----------------------------
+function renderAnalysisDetails(result) {
+  const tf = result.timeframeAnalysis || {};
+  $("analysisPairLabel").textContent = result.pair || "No market";
+  $("tf1m").textContent = directionLabel(tf["1M"]);
+  $("tf5m").textContent = directionLabel(tf["5M"]);
+  $("tf10m").textContent = directionLabel(tf["10M"]);
+  ["tf1m", "tf5m", "tf10m"].forEach(id => {
+    const el = $(id);
+    el.className = el.textContent === "BULLISH" ? "UP" : el.textContent === "BEARISH" ? "DOWN" : "SIDEWAYS";
+  });
+
+  const indicators = result.indicators || {};
+  const items = [
+    ["RSI (14)", indicators.rsi], ["EMA 9", indicators.ema9], ["EMA 21", indicators.ema21],
+    ["MACD", indicators.macd], ["MACD Histogram", indicators.macdHistogram], ["ADX (14)", indicators.adx],
+    ["ATR (14)", indicators.atr], ["Stochastic", indicators.stochastic], ["CCI", indicators.cci]
+  ];
+  $("indicatorGrid").innerHTML = items.map(([label, value]) =>
+    `<div class="indicator-cell"><span>${escapeHtml(label)}</span><strong>${value == null || !Number.isFinite(Number(value)) ? "--" : escapeHtml(Number(value).toFixed(4))}</strong></div>`
+  ).join("");
+  $("supportLevel").textContent = formatPrice(indicators.support, result.pair);
+  $("resistanceLevel").textContent = formatPrice(indicators.resistance, result.pair);
+  $("analysisLastClose").textContent = formatPrice(result.lastClosedCandle?.close ?? result.price, result.pair);
+}
+
+function renderStrategyDetails(result) {
+  const details = result.strategyDetails || {};
+  const buy = Array.isArray(details.buy) ? details.buy : [];
+  const sell = Array.isArray(details.sell) ? details.sell : [];
+  const familyCount = result.signal === "BUY" ? result.buyFamilyCount : result.signal === "SELL" ? result.sellFamilyCount : Math.max(result.buyFamilyCount || 0, result.sellFamilyCount || 0);
+  $("strategyPairLabel").textContent = result.pair || "No market";
+  $("buyStrategyCount").textContent = buy.length;
+  $("sellStrategyCount").textContent = sell.length;
+  $("matchedFamilyCount").textContent = familyCount || 0;
+
+  const makeList = (items, empty) => items.length ? items.map(item =>
+    `<div class="strategy-item"><i></i><strong>${escapeHtml(item.name)} <span style="color:#8292a9;font-weight:500">· ${escapeHtml(item.timeframe || "1M")}</span></strong></div>`
+  ).join("") : `<div class="empty-state">${empty}</div>`;
+  $("buyStrategyList").innerHTML = makeList(buy, "এই ক্যান্ডেলে কোনো BUY Strategy trigger করেনি।");
+  $("sellStrategyList").innerHTML = makeList(sell, "এই ক্যান্ডেলে কোনো SELL Strategy trigger করেনি।");
+}
 
 // -----------------------------
 // API REQUEST
 // -----------------------------
-
-async function apiRequest(url, body = null) {
+async function apiRequest(url) {
   const controller = new AbortController();
   requestController = controller;
-
-  const timeout = setTimeout(
-    () => controller.abort(),
-    180000
-  );
-
+  const timeout = setTimeout(() => controller.abort(), 180000);
   try {
-    const response = await fetch(url, {
-      method: body ? "POST" : "GET",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal
-    });
-
+    const response = await fetch(url, { method: "GET", headers: { "Content-Type": "application/json" }, signal: controller.signal });
     const data = await response.json();
-
     if (!response.ok || data.success === false) {
-      const error = new Error(
-        data.message || "সার্ভারের সঙ্গে যোগাযোগ করা যায়নি।"
-      );
-
+      const error = new Error(data.message || "সার্ভারের সঙ্গে যোগাযোগ করা যায়নি।");
       error.status = response.status;
-      error.data = data;
-
       throw error;
     }
-
     return data;
-
   } finally {
     clearTimeout(timeout);
-
-    if (requestController === controller) {
-      requestController = null;
-    }
+    if (requestController === controller) requestController = null;
   }
 }
-
-
 
 // -----------------------------
 // SHOW ANALYSIS
 // -----------------------------
-
 function showAnalysis(result) {
   if (!result || result.dataStatus !== "VALID") {
-    setSignal("WAIT", "যাচাইকৃত বাজারের তথ্য পাওয়া যায়নি");
-
+    setSignal("WAIT", result?.reason || "যাচাইকৃত বাজারের তথ্য পাওয়া যায়নি");
     $("marketPrice").textContent = "--";
-    $("confidence").textContent = "--%";
-
-    $("analysisReason").textContent =
-      result?.reason || "বাজারের তথ্য পাওয়া যায়নি।";
-
-    $("priceStatus").textContent =
-      "সঠিক তথ্যের অপেক্ষায়";
-
+    $("confidence").textContent = "--";
+    $("priceStatus").textContent = "সঠিক তথ্যের অপেক্ষায়";
+    $("analysisReason").textContent = result?.reason || "বাজারের তথ্য পাওয়া যায়নি।";
     return;
   }
 
   selectedPair = result.pair;
   currentAnalysis = result;
-
   $("selectedMarket").textContent = result.pair;
+  $("marketPrice").textContent = formatPrice(result.price, result.pair);
+  $("priceStatus").textContent = "শেষ সম্পন্ন ক্যান্ডেলের Close Price";
+  $("confidence").textContent = result.technicalScore == null ? "--" : result.technicalScore + "/100";
 
-  $("marketPrice").textContent =
-    formatPrice(result.price, result.pair);
+  const subtitle = result.signal === "BUY" ? "দাম বাড়ার পক্ষে সংকেত" : result.signal === "SELL" ? "দাম কমার পক্ষে সংকেত" : "এখন গ্রহণযোগ্য সেটআপ নেই";
+  const signalKey = `${result.pair}|${result.signal}|${result.signalCandleTime || ""}`;
+  const isNewSignal = (result.signal === "BUY" || result.signal === "SELL") && signalKey !== lastDisplayedSignalKey;
+  if (result.signal === "BUY" || result.signal === "SELL") lastDisplayedSignalKey = signalKey;
+  setSignal(result.signal, subtitle, isNewSignal);
 
-  $("priceStatus").textContent =
-    "শেষ সম্পন্ন ক্যান্ডেলের দাম";
-
-  let subtitle = "বাজার বিশ্লেষণ সম্পন্ন";
-
-  if (result.signal === "BUY") {
-    subtitle = "দাম বাড়ার পক্ষে সংকেত";
-  } else if (result.signal === "SELL") {
-    subtitle = "দাম কমার পক্ষে সংকেত";
-  } else {
-    subtitle = "এখন ভালো সুযোগ নেই";
-  }
-
-  setSignal(result.signal, subtitle);
-
-  $("confidence").textContent =
-    result.technicalScore + "%";
-
-  $("analysisReason").textContent =
-    result.reason || "বিশ্লেষণ সম্পন্ন হয়েছে।";
-
-  $("analysisStatus").textContent =
-    "বিশ্লেষণ সফলভাবে সম্পন্ন হয়েছে";
-
-  $("lastAnalysisTime").textContent =
-    formatTime(new Date());
-
-  $("marketSelectionStatus").textContent =
-    "আপনার নির্বাচিত মার্কেট: " + result.pair;
-
+  $("analysisReason").textContent = result.reason || "বিশ্লেষণ সম্পন্ন হয়েছে।";
+  $("analysisStatus").textContent = "শেষ সম্পন্ন ক্যান্ডেল বিশ্লেষণ সম্পন্ন";
+  $("lastAnalysisTime").textContent = formatTime(new Date());
+  $("marketSelectionStatus").textContent = "লক করা মার্কেট: " + result.pair;
+  renderAnalysisDetails(result);
+  renderStrategyDetails(result);
 }
-
-
-// -----------------------------
-// SHOW ERROR
-// -----------------------------
 
 function showError(message) {
-  setSignal("WAIT", "সংকেত যাচাই করা যায়নি");
-
+  setSignal("WAIT", "নতুন সম্পন্ন ক্যান্ডেলের তথ্যের অপেক্ষা");
   $("analysisReason").textContent = message;
-
-  $("analysisStatus").textContent =
-    "বিশ্লেষণ করা যায়নি";
-
+  $("analysisStatus").textContent = "বিশ্লেষণ করা যায়নি";
   $("marketPrice").textContent = "--";
-  $("confidence").textContent = "--%";
-
-  $("priceStatus").textContent =
-    "সঠিক তথ্যের অপেক্ষায়";
+  $("confidence").textContent = "--";
+  $("priceStatus").textContent = "সঠিক তথ্যের অপেক্ষায়";
 }
 
-
-
 // -----------------------------
-// ANALYZE ONLY USER-SELECTED MARKET
+// POST-CLOSE ANALYSIS
 // -----------------------------
-
-async function analyzeChosenMarket() {
+async function recheckSelectedMarket() {
   if (!running || !selectedPair || scanBusy) return;
-
   scanBusy = true;
   const pairToCheck = selectedPair;
-
-  $("analysisStatus").textContent =
-    pairToCheck + " মার্কেট বিশ্লেষণ করা হচ্ছে...";
-
+  $("analysisStatus").textContent = pairToCheck + " — ক্যান্ডেল বন্ধ হওয়ার পর বিশ্লেষণ চলছে...";
   try {
-    const data = await apiRequest(
-      "/api/analyze?pair=" + encodeURIComponent(pairToCheck)
-    );
+    const data = await apiRequest("/api/analyze?pair=" + encodeURIComponent(pairToCheck));
     if (!running || selectedPair !== pairToCheck) return;
-
     const result = data.result;
-    if (!result || result.dataStatus !== "VALID") {
-      throw new Error(result?.reason || "নির্বাচিত মার্কেটের যাচাইকৃত তথ্য পাওয়া যায়নি।");
-    }
-
-    currentAnalysis = result;
-    errorCount = 0;
-    weakCount = 0;
+    if (!result || result.dataStatus !== "VALID") throw new Error(result?.reason || "যাচাইকৃত সম্পূর্ণ ক্যান্ডেল পাওয়া যায়নি।");
     updateTradeResults(result);
     showAnalysis(result);
-
-    setStatus("Selected market locked", "green");
-    $("analysisStatus").textContent =
-      pairToCheck + " বিশ্লেষণ সম্পন্ন। পরবর্তী চেকও শুধু এই মার্কেটে হবে।";
+    setStatus("Closed candle verified", "green");
+    $("analysisStatus").textContent = pairToCheck + " — সম্পূর্ণ ক্যান্ডেল বিশ্লেষণ সম্পন্ন";
   } catch (error) {
     if (!running) return;
-    showError(error.message);
-    setStatus("Analysis error", "red");
+    showError(error.message || "Market data পাওয়া যায়নি।");
+    setStatus("Market data unavailable", "red");
   } finally {
     scanBusy = false;
   }
   if (running) scheduleNextCheck();
 }
 
-
 // -----------------------------
-// RECHECK SELECTED MARKET
+// CANDLE-CLOSE TIMER
 // -----------------------------
-
-async function recheckSelectedMarket() {
-  if (!running || !selectedPair) return;
-
-  const pairToCheck = selectedPair;
-  $("analysisStatus").textContent =
-    pairToCheck + " মার্কেট আবার বিশ্লেষণ করা হচ্ছে...";
-
-  try {
-    const data = await apiRequest(
-      "/api/analyze?pair=" + encodeURIComponent(pairToCheck)
-    );
-    if (!running || selectedPair !== pairToCheck) return;
-
-    const result = data.result;
-    if (!result || result.dataStatus !== "VALID") {
-      throw new Error("নির্বাচিত মার্কেটের যাচাইকৃত তথ্য পাওয়া যায়নি।");
-    }
-
-    currentAnalysis = result;
-    errorCount = 0;
-    updateTradeResults(result);
-    showAnalysis(result);
-
-    if (result.signal === "BUY" || result.signal === "SELL") {
-      setStatus("Selected market signal verified", "green");
-      $("analysisStatus").textContent =
-        pairToCheck + " — নির্বাচিত মার্কেটের সিগন্যাল আপডেট হয়েছে।";
-    } else {
-      setStatus("Waiting on selected market", "yellow");
-      $("analysisStatus").textContent =
-        pairToCheck + " — এখন শক্তিশালী সেটআপ নেই। এই মার্কেটেই অপেক্ষা চলছে।";
-    }
-  } catch (error) {
-    if (!running) return;
-    errorCount++;
-    setSignal("WAIT", "নির্বাচিত মার্কেটের নতুন তথ্যের অপেক্ষা");
-    $("analysisReason").textContent =
-      pairToCheck + " মার্কেটের ডেটা এখন পাওয়া যাচ্ছে না। অন্য মার্কেটে যাওয়া হবে না। " +
-      (error.message || "");
-    $("analysisStatus").textContent = "নির্বাচিত মার্কেটেই পুনরায় চেষ্টা হবে";
-    setStatus("Selected market data error", "red");
-  }
-
-  if (running) scheduleNextCheck();
+function nextClosedCandleCheckAt() {
+  // Wait until the next 1-minute boundary plus 3 seconds for provider publication.
+  return Math.floor(Date.now() / 60000) * 60000 + 60000 + 3000;
 }
 
-
-
-// -----------------------------
-// COUNTDOWN
-// -----------------------------
-
 function getSecondsUntilCheck() {
-  const now = new Date();
-
-  const target = new Date(now);
-
-  target.setMinutes(now.getMinutes() + 1);
-  target.setSeconds(50, 0);
-
-  return Math.max(
-    0,
-    target.getTime() - now.getTime()
-  );
+  return Math.max(0, nextClosedCandleCheckAt() - Date.now());
 }
 
 function updateCountdown() {
   if (!running) return;
-
-  const remaining = getSecondsUntilCheck();
-
-  const totalSeconds = Math.ceil(remaining / 1000);
-
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-
-  $("nextSignalCheck").textContent =
-    String(minutes).padStart(2, "0") +
-    ":" +
-    String(seconds).padStart(2, "0");
+  const totalSeconds = Math.ceil(getSecondsUntilCheck() / 1000);
+  $("nextSignalCheck").textContent = String(Math.floor(totalSeconds / 60)).padStart(2, "0") + ":" + String(totalSeconds % 60).padStart(2, "0");
 }
 
 function scheduleNextCheck() {
   clearInterval(countdownTimer);
   clearTimeout(nextCheckTimer);
-
   if (!running) return;
-
   updateCountdown();
-
-  countdownTimer = setInterval(
-    updateCountdown,
-    250
-  );
-
-  const delay = getSecondsUntilCheck();
-
+  countdownTimer = setInterval(updateCountdown, 250);
   nextCheckTimer = setTimeout(async () => {
     if (!running) return;
-
     clearInterval(countdownTimer);
-
     await recheckSelectedMarket();
-
-  }, delay);
+  }, getSecondsUntilCheck());
 }
 
-
 // -----------------------------
-// START
+// START / STOP
 // -----------------------------
-
-async function startAnalysis() {
+function startAnalysis() {
   if (running) return;
-
   const chosenPair = $("marketSelect").value;
-
   if (!chosenPair) {
-    $("analysisReason").textContent =
-      "বিশ্লেষণ শুরু করার আগে উপরের তালিকা থেকে একটি মার্কেট নির্বাচন করুন।";
+    $("analysisReason").textContent = "বিশ্লেষণ শুরু করার আগে একটি মার্কেট নির্বাচন করুন।";
     $("analysisStatus").textContent = "মার্কেট নির্বাচন প্রয়োজন";
     $("marketSelect").focus();
     return;
   }
-
   running = true;
   selectedPair = chosenPair;
   currentAnalysis = null;
-  weakCount = 0;
-  errorCount = 0;
-
+  lastDisplayedSignalKey = "";
   $("startAnalysis").disabled = true;
   $("stopAnalysis").disabled = false;
   $("marketSelect").disabled = true;
-
   $("selectedMarket").textContent = selectedPair;
   $("marketPrice").textContent = "--";
-  $("confidence").textContent = "--%";
-  $("marketSelectionStatus").textContent =
-    "লক করা মার্কেট: " + selectedPair + " — অন্য মার্কেটে স্বয়ংক্রিয়ভাবে যাবে না।";
-
-  setSignal("WAIT", "নির্বাচিত মার্কেট বিশ্লেষণ করা হচ্ছে");
-  $("analysisReason").textContent =
-    selectedPair + " মার্কেটের ডেটা ও Strategy বিশ্লেষণ করা হচ্ছে...";
-  $("analysisStatus").textContent = "নির্বাচিত মার্কেট বিশ্লেষণ চলছে";
-  setStatus("Analyzing selected market", "yellow");
-
-  await analyzeChosenMarket();
-
-  if (running) $("startAnalysis").disabled = false;
+  $("confidence").textContent = "--";
+  $("marketSelectionStatus").textContent = "লক করা মার্কেট: " + selectedPair + " — অন্য মার্কেটে স্বয়ংক্রিয়ভাবে যাবে না।";
+  setSignal("WAIT", "পরবর্তী ১ মিনিটের ক্যান্ডেল সম্পূর্ণ বন্ধ হওয়ার অপেক্ষা");
+  $("analysisReason").textContent = "প্রথম সম্পূর্ণ ক্যান্ডেল বন্ধ হওয়ার পরই বিশ্লেষণ ও সিগন্যাল তৈরি হবে।";
+  $("analysisStatus").textContent = "ক্যান্ডেল বন্ধ হওয়ার অপেক্ষা চলছে";
+  $("priceStatus").textContent = "Closed candle data অপেক্ষমাণ";
+  setStatus("Waiting for candle close", "yellow");
+  scheduleNextCheck();
 }
-
-
-// -----------------------------
-// STOP
-// -----------------------------
 
 function stopAnalysis() {
   running = false;
-
   clearInterval(countdownTimer);
   clearTimeout(nextCheckTimer);
-
-  if (requestController) {
-    requestController.abort();
-  }
-
+  clearTimeout(signalFlashTimer);
+  if (requestController) requestController.abort();
   $("startAnalysis").disabled = false;
   $("stopAnalysis").disabled = true;
   $("marketSelect").disabled = false;
-
-  $("analysisStatus").textContent =
-    "বিশ্লেষণ বন্ধ করা হয়েছে";
-
+  $("analysisStatus").textContent = "বিশ্লেষণ বন্ধ করা হয়েছে";
   $("nextSignalCheck").textContent = "--";
-
+  $("signalNewBadge").hidden = true;
   setStatus("Stopped");
 }
-
-
-// -----------------------------
-// BACKEND HEALTH
-// -----------------------------
 
 async function checkHealth() {
   try {
     const data = await apiRequest("/api/health");
-
-    if (data.twelveDataConfigured) {
-      setStatus("Backend connected", "green");
-    } else {
-      setStatus("API key missing", "red");
-    }
-
-  
-  } catch (error) {
+    setStatus(data.twelveDataConfigured ? "Backend connected" : "API key missing", data.twelveDataConfigured ? "green" : "red");
+  } catch (_) {
     setStatus("Backend disconnected", "red");
   }
 }
 
-
-// -----------------------------
-// BUTTON EVENTS
-// -----------------------------
-
-$("startAnalysis").addEventListener(
-  "click",
-  startAnalysis
-);
-
-$("stopAnalysis").addEventListener(
-  "click",
-  stopAnalysis
-);
-
+$("startAnalysis").addEventListener("click", startAnalysis);
+$("stopAnalysis").addEventListener("click", stopAnalysis);
 $("marketSelect").addEventListener("change", event => {
   if (running) return;
-
   selectedPair = event.target.value || null;
   currentAnalysis = null;
   $("selectedMarket").textContent = selectedPair || "Waiting...";
   $("marketPrice").textContent = "--";
-  $("confidence").textContent = "--%";
+  $("confidence").textContent = "--";
   setSignal("WAIT", "বিশ্লেষণ শুরুর অপেক্ষায়");
-
-  $("marketSelectionStatus").textContent = selectedPair
-    ? "নির্বাচিত মার্কেট: " + selectedPair + "। START ANALYSIS চাপলে শুধু এই মার্কেট বিশ্লেষণ হবে।"
-    : "এখনো কোনো মার্কেট নির্বাচন করা হয়নি।";
-
+  $("marketSelectionStatus").textContent = selectedPair ? "নির্বাচিত মার্কেট: " + selectedPair + "। START ANALYSIS চাপলে শুধু এই মার্কেট বিশ্লেষণ হবে।" : "এখনো কোনো মার্কেট নির্বাচন করা হয়নি।";
 });
-
-
 
 window.addEventListener("beforeunload", () => {
-  stopAnalysis();
+  running = false;
+  clearInterval(countdownTimer);
+  clearTimeout(nextCheckTimer);
+  clearTimeout(signalFlashTimer);
+  if (requestController) requestController.abort();
 });
-
-
-// -----------------------------
-// INITIAL CONNECTION
-// -----------------------------
 
 renderPerformance();
 checkHealth();
+showPage("dashboard");
