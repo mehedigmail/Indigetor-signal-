@@ -76,20 +76,36 @@ function directionLabel(value) {
 // -----------------------------
 // LOCAL SIGNAL RESULT TRACKER
 // -----------------------------
+function bangladeshDayKey(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Dhaka",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
 function loadTradeStore() {
+  const today = bangladeshDayKey();
   try {
     const parsed = JSON.parse(localStorage.getItem(HISTORY_KEY) || "{}");
+    // Daily board: discard previous Bangladesh day's signals and de-duplication keys.
+    if (parsed.dayKey !== today) return { dayKey: today, trades: [], seen: [] };
     return {
+      dayKey: today,
       trades: Array.isArray(parsed.trades) ? parsed.trades : [],
       seen: Array.isArray(parsed.seen) ? parsed.seen : []
     };
   } catch (_) {
-    return { trades: [], seen: [] };
+    return { dayKey: today, trades: [], seen: [] };
   }
 }
 
 function saveTradeStore(store) {
   try {
+    store.dayKey = bangladeshDayKey();
     store.trades = store.trades.slice(-500);
     store.seen = store.seen.slice(-700);
     localStorage.setItem(HISTORY_KEY, JSON.stringify(store));
@@ -328,8 +344,9 @@ async function recheckSelectedMarket() {
 // CANDLE-CLOSE TIMER
 // -----------------------------
 function nextClosedCandleCheckAt() {
-  // Wait until the next 1-minute boundary plus 3 seconds for provider publication.
-  return Math.floor(Date.now() / 60000) * 60000 + 60000 + 3000;
+  // Start immediately after the minute boundary. Twelve Data publication latency
+  // is unavoidable; do not add another fixed 3-second delay in the browser.
+  return Math.floor(Date.now() / 60000) * 60000 + 60000 + 250;
 }
 
 function getSecondsUntilCheck() {
@@ -432,5 +449,14 @@ window.addEventListener("beforeunload", () => {
 });
 
 renderPerformance();
+// Keep the daily WIN/LOSS board aligned with Bangladesh midnight even when the tab stays open.
+let lastHistoryDay = bangladeshDayKey();
+setInterval(() => {
+  const today = bangladeshDayKey();
+  if (today !== lastHistoryDay) {
+    lastHistoryDay = today;
+    renderPerformance();
+  }
+}, 15000);
 checkHealth();
 showPage("dashboard");
