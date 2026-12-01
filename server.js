@@ -380,7 +380,9 @@ function analyzeCandles(pair, candles) {
     throw new Error("১/৫/১০ মিনিটের বিশ্লেষণের জন্য পর্যাপ্ত সম্পূর্ণ ক্যান্ডেল নেই।");
   }
 
-  const recent = candles.slice(-30);
+  // Build support/resistance from the 30 candles BEFORE the signal candle.
+  // Including the signal candle itself makes its own high/low look like a level.
+  const recent = candles.slice(-31, -1);
   const support = Math.min(...recent.map(c=>c.low));
   const resistance = Math.max(...recent.map(c=>c.high));
   const range = Math.max(last.high-last.low, atr*0.05);
@@ -546,8 +548,13 @@ function analyzeCandles(pair, candles) {
   // Entry-quality guards: avoid doji/weak candles, extreme chase candles,
   // and entries immediately into nearby opposing levels.
   const bodyRatio = body / Math.max(range, 1e-12);
+  const closePosition = (last.close - last.low) / Math.max(range, 1e-12);
   const candleTooExtended = range > atr * 1.85;
-  const weakCandle = bodyRatio < 0.16 || doji;
+  const weakCandle = bodyRatio < 0.20 || doji;
+  const buyCloseWeak = closePosition < 0.58 && !buy.some(x => /Liquidity Sweep|Support & Resistance Bounce|Demand Zone Reaction|Candlestick Rejection/.test(x.name));
+  const sellCloseWeak = closePosition > 0.42 && !sell.some(x => /Liquidity Sweep|Support & Resistance Bounce|Supply Zone Reaction|Candlestick Rejection/.test(x.name));
+  const buyMomentumOverheated = rsi >= 76;
+  const sellMomentumOverheated = rsi <= 24;
   const buyRoom = resistance - last.close;
   const sellRoom = last.close - support;
   const buyBlockedByResistance = buyRoom < atr * 0.30 && !near(last.close, support, atr*0.25);
@@ -556,8 +563,8 @@ function analyzeCandles(pair, candles) {
   const sellReversalEvidence = sell.some(x => /Support & Resistance Bounce|Liquidity Sweep|Candlestick Rejection|Supply Zone/.test(x.name));
   const buyTrendEvidence = trend5 === "UP" || trend5 === "SIDEWAYS" || buyReversalEvidence;
   const sellTrendEvidence = trend5 === "DOWN" || trend5 === "SIDEWAYS" || sellReversalEvidence;
-  const buyQualityPass = !weakCandle && !candleTooExtended && !buyBlockedByResistance && buyTrendEvidence;
-  const sellQualityPass = !weakCandle && !candleTooExtended && !sellBlockedBySupport && sellTrendEvidence;
+  const buyQualityPass = !weakCandle && !candleTooExtended && !buyCloseWeak && !buyMomentumOverheated && !buyBlockedByResistance && buyTrendEvidence;
+  const sellQualityPass = !weakCandle && !candleTooExtended && !sellCloseWeak && !sellMomentumOverheated && !sellBlockedBySupport && sellTrendEvidence;
 
   let signal="WAIT", reason="এখনো যথেষ্ট স্বাধীন Confirmation ও ভালো Entry পাওয়া যায়নি।";
   const minFamilyCount = 2;
@@ -573,6 +580,8 @@ function analyzeCandles(pair, candles) {
     reason="শেষ ক্যান্ডেল দুর্বল/Doji; পরিষ্কার Entry Confirmation-এর অপেক্ষা।";
   } else if(candleTooExtended){
     reason="শেষ ক্যান্ডেল ATR-এর তুলনায় অতিরিক্ত বড়; দেরিতে Entry এড়াতে WAIT।";
+  } else if((buyCount && (buyCloseWeak || buyMomentumOverheated)) || (sellCount && (sellCloseWeak || sellMomentumOverheated))){
+    reason="ক্যান্ডেলের Close দুর্বল অথবা Momentum অতিরিক্ত প্রসারিত; খারাপ Entry এড়াতে WAIT।";
   } else if((buyCount&&!buyQualityPass)||(sellCount&&!sellQualityPass)){
     reason="Strategy মিলেছে, কিন্তু Trend বা সামনে থাকা Support/Resistance-এর কারণে Entry ঝুঁকিপূর্ণ। WAIT।";
   }
@@ -589,7 +598,7 @@ function analyzeCandles(pair, candles) {
     buyStrategyCount:buyCount,sellStrategyCount:sellCount,
     buyFamilyCount:buyEvidence.count,sellFamilyCount:sellEvidence.count,
     buyFamilies:buyEvidence.names,sellFamilies:sellEvidence.names,
-    entryQuality:{weakCandle,candleTooExtended,buyBlockedByResistance,sellBlockedBySupport,buyRoom:Number(buyRoom.toFixed(6)),sellRoom:Number(sellRoom.toFixed(6))},
+    entryQuality:{weakCandle,candleTooExtended,buyCloseWeak,sellCloseWeak,buyMomentumOverheated,sellMomentumOverheated,buyBlockedByResistance,sellBlockedBySupport,buyRoom:Number(buyRoom.toFixed(6)),sellRoom:Number(sellRoom.toFixed(6))},
     matchedStrategyCount:matched.length,matchedStrategies:strategySummary,
     buyStrategies:buy.map(x=>x.name),sellStrategies:sell.map(x=>x.name),
     strategyDetails:{buy,sell},
