@@ -3,265 +3,281 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#080D18">
-  <title>Personal Signal Engine</title>
+  <meta name="theme-color" content="#06090F">
+  <title>AS Terminal · Signal Engine</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main class="app-container">
-    <header class="app-header">
+  <div class="ambient-bg" aria-hidden="true"></div>
+
+  <main class="app-shell">
+    <header class="topbar">
       <div class="brand">
-        <div class="brand-icon">AS</div>
-        <div>
-          <h1>Personal Signal</h1>
-          <p>Real Market Analysis Engine</p>
+        <div class="brand-mark">AS</div>
+        <div class="brand-meta">
+          <h1>AS Quant Signal</h1>
+          <p>1M Execution · Multi-Timeframe Engine</p>
         </div>
       </div>
-      <div class="connection-status" id="statusBadge">
+
+      <nav class="nav-tabs" aria-label="Main navigation">
+        <button class="nav-item active" type="button" data-page="dashboard">Dashboard</button>
+        <button class="nav-item" type="button" data-page="analysis">Analysis</button>
+        <button class="nav-item" type="button" data-page="strategies">Strategies</button>
+        <button class="nav-item" type="button" data-page="performance">Performance</button>
+      </nav>
+
+      <div class="connection-pill" id="statusBadge">
         <span class="status-dot"></span>
         <span id="statusText">Connecting...</span>
       </div>
     </header>
 
-    <nav class="page-nav" aria-label="Main navigation">
-      <button class="nav-item active" type="button" data-page="dashboard"><span>01</span> Dashboard</button>
-      <button class="nav-item" type="button" data-page="analysis"><span>02</span> Market Analysis</button>
-      <button class="nav-item" type="button" data-page="strategies"><span>03</span> Strategy Engine</button>
-      <button class="nav-item" type="button" data-page="performance"><span>04</span> Performance</button>
-    </nav>
-
+    <!-- 01. DASHBOARD -->
     <section class="page-view active" id="page-dashboard" data-view="dashboard">
-      <div class="page-heading">
-        <div>
-          <p class="eyebrow">CONTROL CENTER</p>
-          <h2>Dashboard</h2>
+      <div class="command-bar">
+        <div class="select-wrap">
+          <span class="field-tag">PAIR</span>
+          <select id="marketSelect" class="market-select" aria-label="Choose your market">
+            <option value="">Select Market...</option>
+            <option value="EUR/USD">EUR/USD</option>
+            <option value="GBP/USD">GBP/USD</option>
+            <option value="USD/JPY">USD/JPY</option>
+            <option value="AUD/USD">AUD/USD</option>
+            <option value="USD/CAD">USD/CAD</option>
+            <option value="EUR/GBP">EUR/GBP</option>
+          </select>
         </div>
-        <span class="page-tag">1M EXPIRY</span>
+
+        <div class="action-group">
+          <button type="button" class="btn-start" id="startAnalysis">
+            <span class="btn-glyph">▶</span> Start
+          </button>
+          <button type="button" class="btn-stop" id="stopAnalysis" disabled>
+            <span class="btn-glyph">■</span> Stop
+          </button>
+        </div>
+
+        <div class="command-status" id="marketSelectionStatus">কোনো মার্কেট নির্বাচিত নয়</div>
       </div>
 
-      <section class="panel market-picker">
-        <div class="panel-title-row">
-          <div>
-            <p class="eyebrow">MARKET SELECTION</p>
-            <h3>Choose your market</h3>
+      <div class="workspace-grid">
+        <article class="card hero-signal-card">
+          <div class="card-head">
+            <span class="micro-label">LIVE SIGNAL</span>
+            <span class="expiry-chip">1M EXPIRY</span>
           </div>
-          <span class="live-indicator">MANUAL</span>
-        </div>
-        <p class="muted-copy">একটি Real Market নির্বাচন করে Analysis চালু করুন। বট অন্য মার্কেটে নিজে থেকে যাবে না।</p>
-        <select id="marketSelect" class="market-select" aria-label="Choose your market">
-          <option value="">-- Select a market --</option>
-          <option value="EUR/USD">EUR/USD</option>
-          <option value="GBP/USD">GBP/USD</option>
-          <option value="USD/JPY">USD/JPY</option>
-          <option value="AUD/USD">AUD/USD</option>
-          <option value="USD/CAD">USD/CAD</option>
-          <option value="EUR/GBP">EUR/GBP</option>
-        </select>
-        <div class="analysis-meta" id="marketSelectionStatus">এখনো কোনো মার্কেট নির্বাচন করা হয়নি।</div>
-      </section>
 
-      <section class="signal-layout">
-        <div class="signal-panel panel">
-          <div class="panel-title-row">
-            <div>
-              <p class="eyebrow">CURRENT DECISION</p>
-              <h3>Trading Signal</h3>
+          <div class="signal-stage">
+            <div class="signal-readout">
+              <div class="signal-value wait" id="signal">WAIT</div>
+              <span id="signalNewBadge" class="new-badge" hidden>NEW</span>
             </div>
-            <span class="page-tag">LIVE ENGINE</span>
+            <p class="signal-sub" id="signalSubtitle">মার্কেট বিশ্লেষণের অপেক্ষায়</p>
           </div>
-          <div class="signal-line">
-            <div class="signal-value wait" id="signal">WAIT</div>
-            <span id="signalNewBadge" class="new-badge" hidden>NEW</span>
-          </div>
-          <p class="card-subtitle" id="signalSubtitle">নির্বাচিত মার্কেট বিশ্লেষণের অপেক্ষায়</p>
-          <div class="signal-divider"></div>
-          <div class="signal-facts">
-            <div><span>Selected Market</span><strong id="selectedMarket">Waiting...</strong></div>
-            <div><span>Last Closed Price</span><strong id="marketPrice">--</strong></div>
-            <div><span>Technical Score</span><strong id="confidence">--</strong></div>
-            <div><span>Next Analysis</span><strong class="timer-value" id="nextSignalCheck">--</strong></div>
-          </div>
-        </div>
 
-        <div class="side-stack">
-          <div class="panel compact-panel">
-            <p class="eyebrow">ENGINE STATUS</p>
-            <div class="status-large" id="analysisStatus">System ready</div>
-            <p class="analysis-meta" id="priceStatus">Live market data অপেক্ষমাণ</p>
+          <div class="telemetry-strip">
+            <div class="telemetry-cell">
+              <span>Market</span>
+              <strong id="selectedMarket">--</strong>
+            </div>
+            <div class="telemetry-cell">
+              <span>Last Close</span>
+              <strong id="marketPrice">--</strong>
+            </div>
+            <div class="telemetry-cell">
+              <span>Tech Score</span>
+              <strong id="confidence">--</strong>
+            </div>
+            <div class="telemetry-cell">
+              <span>Next Check</span>
+              <strong class="accent-blue" id="nextSignalCheck">--</strong>
+            </div>
           </div>
-          <div class="panel compact-panel">
-            <p class="eyebrow">LAST ANALYSIS</p>
-            <div class="status-large" id="lastAnalysisTime">--</div>
-            <p class="analysis-meta">Twelve Data · Closed 1-minute candle</p>
+        </article>
+
+        <aside class="telemetry-rail">
+          <div class="rail-pair">
+            <article class="card stat-card">
+              <span class="micro-label">ENGINE STATUS</span>
+              <div class="stat-main" id="analysisStatus">Ready</div>
+              <p class="stat-sub" id="priceStatus">Waiting for feed</p>
+            </article>
+
+            <article class="card stat-card">
+              <span class="micro-label">LAST CANDLE</span>
+              <div class="stat-main mono" id="lastAnalysisTime">--</div>
+              <p class="stat-sub">Closed 1M · Twelve Data</p>
+            </article>
           </div>
-        </div>
-      </section>
 
-      <section class="panel reason-panel">
-        <p class="eyebrow">ANALYSIS EXPLANATION</p>
-        <div class="analysis-message" id="analysisReason">প্রথমে মার্কেট নির্বাচন করে START ANALYSIS চাপুন।</div>
-      </section>
-
-      <div class="action-buttons">
-        <button type="button" class="start-button" id="startAnalysis"><span class="button-icon">▶</span> START ANALYSIS</button>
-        <button type="button" class="stop-button" id="stopAnalysis" disabled><span class="button-icon">■</span> STOP</button>
+          <article class="card reason-card">
+            <span class="micro-label">SIGNAL RATIONALE</span>
+            <div class="reason-body" id="analysisReason">মার্কেট নির্বাচন করে Start চাপুন।</div>
+          </article>
+        </aside>
       </div>
-      <p class="timing-note">Signal তৈরি হবে সম্পূর্ণ ১ মিনিটের ক্যান্ডেল বন্ধ হওয়ার পর। নতুন BUY/SELL সিগন্যালের পাশে ৫ সেকেন্ড NEW দেখাবে।</p>
     </section>
 
+    <!-- 02. MARKET ANALYSIS -->
     <section class="page-view" id="page-analysis" data-view="analysis">
-      <div class="page-heading">
+      <div class="section-bar">
         <div>
-          <p class="eyebrow">MARKET INTELLIGENCE</p>
+          <span class="micro-label">MULTI-TIMEFRAME &amp; STRUCTURE</span>
           <h2>Market Analysis</h2>
         </div>
-        <span class="page-tag">1M / 5M / 10M</span>
+        <span class="pair-chip" id="analysisPairLabel">No market</span>
       </div>
 
-      <div class="panel">
-        <div class="panel-title-row">
-          <div>
-            <p class="eyebrow">TIMEFRAME ALIGNMENT</p>
-            <h3>Multi-Timeframe View</h3>
+      <article class="card">
+        <div class="card-head">
+          <span class="micro-label">TIMEFRAME BIAS</span>
+          <span class="micro-muted">1M / 5M / 10M</span>
+        </div>
+        <div class="tf-grid">
+          <div class="tf-tile">
+            <span>1M ENTRY</span>
+            <strong id="tf1m">--</strong>
           </div>
-          <span class="muted-label" id="analysisPairLabel">No market</span>
+          <div class="tf-tile">
+            <span>5M TREND</span>
+            <strong id="tf5m">--</strong>
+          </div>
+          <div class="tf-tile">
+            <span>10M CONTEXT</span>
+            <strong id="tf10m">--</strong>
+          </div>
         </div>
-        <div class="timeframe-grid">
-          <div class="timeframe-box"><span>1 MINUTE</span><strong id="tf1m">--</strong><small>Entry direction</small></div>
-          <div class="timeframe-box"><span>5 MINUTE</span><strong id="tf5m">--</strong><small>Trend confirmation</small></div>
-          <div class="timeframe-box"><span>10 MINUTE</span><strong id="tf10m">--</strong><small>Market context</small></div>
-        </div>
-      </div>
+      </article>
 
-      <div class="panel">
-        <div class="panel-title-row">
-          <div>
-            <p class="eyebrow">TECHNICAL DATA</p>
-            <h3>Indicator Snapshot</h3>
+      <article class="card">
+        <div class="card-head">
+          <span class="micro-label">KEY PRICE LEVELS</span>
+          <span class="micro-muted">Structure</span>
+        </div>
+        <div class="levels-strip">
+          <div class="level-item">
+            <span>Support</span>
+            <strong id="supportLevel">--</strong>
           </div>
-          <span class="muted-label">Last completed candle</span>
+          <div class="level-item">
+            <span>Resistance</span>
+            <strong id="resistanceLevel">--</strong>
+          </div>
+          <div class="level-item">
+            <span>Last Close</span>
+            <strong id="analysisLastClose">--</strong>
+          </div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <span class="micro-label">INDICATOR TELEMETRY</span>
+          <span class="micro-muted">Last completed candle</span>
         </div>
         <div class="indicator-grid" id="indicatorGrid">
-          <div class="empty-state">Analysis চালু হলে Indicator Data এখানে দেখা যাবে।</div>
+          <div class="empty-state">Analysis চালু হলে Indicator Data দেখা যাবে।</div>
         </div>
-      </div>
-
-      <div class="panel">
-        <p class="eyebrow">PRICE STRUCTURE</p>
-        <div class="level-grid">
-          <div><span>Support</span><strong id="supportLevel">--</strong></div>
-          <div><span>Resistance</span><strong id="resistanceLevel">--</strong></div>
-          <div><span>Last Close</span><strong id="analysisLastClose">--</strong></div>
-        </div>
-      </div>
+      </article>
     </section>
 
+    <!-- 03. STRATEGY ENGINE -->
     <section class="page-view" id="page-strategies" data-view="strategies">
-      <div class="page-heading">
+      <div class="section-bar">
         <div>
-          <p class="eyebrow">30 STRATEGY ENGINE</p>
-          <h2>Strategy Signals</h2>
+          <span class="micro-label">30-RULE CONFLUENCE ENGINE</span>
+          <h2>Strategy Triggers</h2>
         </div>
-        <span class="page-tag">30 ACTIVE RULES</span>
+        <span class="pair-chip" id="strategyPairLabel">No market</span>
       </div>
 
-      <div class="panel">
-        <div class="panel-title-row">
-          <div>
-            <p class="eyebrow">CURRENT CANDLE</p>
-            <h3>Strategy Confirmation</h3>
-          </div>
-          <span class="muted-label" id="strategyPairLabel">No market</span>
+      <div class="kpi-strip">
+        <div class="kpi-box">
+          <span>BUY Triggers</span>
+          <strong class="accent-green" id="buyStrategyCount">0</strong>
         </div>
-        <div class="strategy-summary-grid">
-          <div><span>BUY triggers</span><strong id="buyStrategyCount">0</strong></div>
-          <div><span>SELL triggers</span><strong id="sellStrategyCount">0</strong></div>
-          <div><span>Matched families</span><strong id="matchedFamilyCount">0</strong></div>
+        <div class="kpi-box">
+          <span>SELL Triggers</span>
+          <strong class="accent-red" id="sellStrategyCount">0</strong>
+        </div>
+        <div class="kpi-box">
+          <span>Matched Families</span>
+          <strong id="matchedFamilyCount">0</strong>
         </div>
       </div>
 
-      <div class="strategy-columns">
-        <div class="panel strategy-panel">
-          <div class="panel-title-row">
-            <h3>BUY Conditions</h3>
-            <span class="direction-dot buy-dot"></span>
+      <div class="strategy-split">
+        <article class="card strategy-card">
+          <div class="card-head">
+            <span class="micro-label">BULLISH CONFLUENCE</span>
+            <span class="dot buy-dot"></span>
           </div>
           <div class="strategy-list" id="buyStrategyList">
-            <div class="empty-state">এখনো কোনো BUY Strategy trigger করেনি।</div>
+            <div class="empty-state">কোনো BUY Strategy trigger করেনি।</div>
           </div>
-        </div>
+        </article>
 
-        <div class="panel strategy-panel">
-          <div class="panel-title-row">
-            <h3>SELL Conditions</h3>
-            <span class="direction-dot sell-dot"></span>
+        <article class="card strategy-card">
+          <div class="card-head">
+            <span class="micro-label">BEARISH CONFLUENCE</span>
+            <span class="dot sell-dot"></span>
           </div>
           <div class="strategy-list" id="sellStrategyList">
-            <div class="empty-state">এখনো কোনো SELL Strategy trigger করেনি।</div>
+            <div class="empty-state">কোনো SELL Strategy trigger করেনি।</div>
           </div>
-        </div>
+        </article>
       </div>
-      <p class="timing-note">এখানে শুধু সর্বশেষ সম্পন্ন ক্যান্ডেলে Trigger হওয়া Strategy দেখানো হবে। এটি সব ৩০টি Strategy-এর পূর্ণ তালিকা নয়।</p>
     </section>
 
+    <!-- 04. PERFORMANCE -->
     <section class="page-view" id="page-performance" data-view="performance">
-      <div class="page-heading">
+      <div class="section-bar">
         <div>
-          <p class="eyebrow">RESULT TRACKING</p>
+          <span class="micro-label">1M CANDLE BACKTEST LEDGER</span>
           <h2>Performance</h2>
         </div>
-        <span class="page-tag">LOCAL HISTORY</span>
+        <span class="pair-chip">LOCAL SESSION</span>
       </div>
 
-      <div class="panel performance-card">
-        <div class="panel-title-row">
-          <div>
-            <p class="eyebrow">SIGNAL OUTCOMES</p>
-            <h3>WIN / LOSS Summary</h3>
-          </div>
-          <span class="muted-label">1-minute candle result</span>
-        </div>
+      <article class="card">
         <div class="performance-grid">
           <div><span>Total</span><strong id="totalSignals">0</strong></div>
-          <div><span>WIN</span><strong class="win-text" id="winSignals">0</strong></div>
-          <div><span>LOSS</span><strong class="loss-text" id="lossSignals">0</strong></div>
-          <div><span>DRAW</span><strong id="drawSignals">0</strong></div>
+          <div><span>Win</span><strong class="win-text" id="winSignals">0</strong></div>
+          <div><span>Loss</span><strong class="loss-text" id="lossSignals">0</strong></div>
+          <div><span>Draw</span><strong id="drawSignals">0</strong></div>
           <div><span>Pending</span><strong id="pendingSignals">0</strong></div>
-          <div><span>Win Rate</span><strong id="winRate">--</strong></div>
+          <div><span>Win Rate</span><strong class="accent-blue" id="winRate">--</strong></div>
         </div>
-        <p class="analysis-meta" id="performanceNote">Entry: সিগন্যাল ক্যান্ডেলের পরের ক্যান্ডেলের Open; ফলাফল: সেই ক্যান্ডেলের Close। History প্রতিদিন বাংলাদেশ সময় রাত ১২টায় Reset হবে।</p>
-      </div>
+        <p class="ledger-note" id="performanceNote">Next 1M candle Open → Close · Daily reset 00:00 BD</p>
+      </article>
 
-      <div class="panel">
-        <div class="panel-title-row">
-          <div>
-            <p class="eyebrow">RECENT RESULTS</p>
-            <h3>Signal History</h3>
+      <div class="ledger-split">
+        <article class="card">
+          <div class="card-head">
+            <span class="micro-label">RECENT SIGNALS</span>
           </div>
-        </div>
-        <div class="history-list" id="signalHistory">
-          <div class="history-empty">এখনো কোনো সিগন্যালের ফলাফল নেই।</div>
-        </div>
-      </div>
+          <div class="history-list" id="signalHistory">
+            <div class="history-empty">এখনো কোনো সিগন্যাল রেকর্ড নেই।</div>
+          </div>
+        </article>
 
-      <div class="panel">
-        <div class="panel-title-row">
-          <div>
-            <p class="eyebrow">STRATEGY QUALITY</p>
-            <h3>Strategy Performance</h3>
+        <article class="card">
+          <div class="card-head">
+            <span class="micro-label">STRATEGY ACCURACY</span>
           </div>
-        </div>
-        <div class="history-list" id="strategyHistory">
-          <div class="history-empty">Strategy ফলাফল জমা হলে এখানে দেখা যাবে।</div>
-        </div>
+          <div class="history-list" id="strategyHistory">
+            <div class="history-empty">Strategy ফলাফল জমা হলে দেখা যাবে।</div>
+          </div>
+        </article>
       </div>
     </section>
 
-    <footer class="disclaimer">
-      <strong>Trading Risk Notice</strong>
-      <p>Signals are technical analysis outputs, not guaranteed predictions. WIN/LOSS history is calculated from the next candle's Open and Close, not from your broker account or actual payout.</p>
+    <footer class="terminal-footer">
+      <span>Technical analysis signal terminal · Candle-close proxy only, not financial advice.</span>
     </footer>
   </main>
+
   <script src="script.js"></script>
 </body>
 </html>
